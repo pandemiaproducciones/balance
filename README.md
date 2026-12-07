@@ -2,11 +2,10 @@
 
 App personal de finanzas para equilibrar los ejes de la vida: hogar, deudas, transporte, proyectos, vida social y ahorro.
 
-- **Figura ideal vs. real**: compara lo pactado con lo que de verdad pasa cada mes.
-- **Ejes configurables**: se agregan, quitan o renombran, cada uno con su % ideal.
-- **Imprevistos**: no son un eje; cuando aparecen, la app propone cómo reacomodar el plan.
-- **Metas con caminos**: cada meta muestra opciones (rápida / moderada) y lo que cuesta cambiar de pacto.
-- **Anotar por voz o texto**: “peaje 12.500”, “almuerzo 25 mil imprevisto”.
-- **Siri**: un Atajo puede abrir `?auto=1&anotar=<texto dictado>` y el gasto se anota solo.
+- **Figura ideal vs. real**, ejes configurables, imprevistos que reacomodan el plan y metas con caminos.
+- **Asistente** por texto o dictado: anota, responde “¿cómo voy?”, “¿me da para…?”, y aprende palabras nuevas.
+- **Varios usuarios con datos cifrados**: cada persona tiene su hoja y su contraseña; quien administra no puede leer los datos. Código de recuperación para quien olvide la contraseña.
+- **Siri**: un atajo envía lo dictado a la bandeja del usuario y la app lo anota al abrirse.
 
-Los datos se guardan solo en el navegador del dispositivo, nunca en este repositorio. Usa *Ajustes → Descargar respaldo* para guardar una copia.
+## Administración
+El servidor está en `apps-script/Code.gs` (Google Apps Script). En la hoja de administración, el menú **Balance → Nuevo usuario** crea la hoja de la persona y su link de conexión.

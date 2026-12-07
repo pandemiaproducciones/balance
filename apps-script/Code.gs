@@ -1,43 +1,116 @@
 /**
- * Balance – conexión con Google Sheets.
- * 1) Pega este código en Extensiones → Apps Script.
- * 2) Ejecuta la función "configurar" una vez (te pide permisos).
- * 3) Implementa como aplicación web (Ejecutar como: yo · Acceso: cualquier usuario).
- * La clave se guarda en las propiedades del script, nunca en el código.
+ * Balance – servidor para varios usuarios con datos cifrados.
+ *
+ * Instalación (una sola vez, la hace el administrador):
+ *  1) Pega este código en Extensiones → Apps Script de tu hoja de administración.
+ *  2) Ejecuta la función "configurar" y acepta los permisos.
+ *  3) Implementar → Nueva implementación → Aplicación web
+ *     (Ejecutar como: yo · Quién tiene acceso: cualquier usuario).
+ *  4) En la hoja aparece el menú "Balance" → "Nuevo usuario".
+ *
+ * Los datos de cada usuario llegan cifrados desde la app: el administrador
+ * no puede leerlos. Solo el texto dictado a Siri llega legible y se borra
+ * apenas la app lo procesa.
  */
 
-const HOJAS = {
-  movs: ['id', 'fecha', 'tipo', 'monto', 'eje', 'nota', 'imprevisto'],
-  estado: ['clave', 'valor'],
-  bandeja: ['id', 'fecha', 'texto', 'procesado']
-};
+const APP_URL = 'https://pandemiaproducciones.github.io/balance/';
+const CARPETA = 'Balance – usuarios';
+const TROZO = 40000;
+
+function onOpen() {
+  SpreadsheetApp.getUi().createMenu('Balance')
+    .addItem('Nuevo usuario', 'nuevoUsuario')
+    .addItem('Ver link de un usuario', 'verLink')
+    .addItem('Configurar', 'configurar')
+    .addToUi();
+}
 
 function configurar() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  Object.keys(HOJAS).forEach(function (n) {
-    const nombre = nombreHoja(n);
-    let h = ss.getSheetByName(nombre);
-    if (!h) h = ss.insertSheet(nombre);
-    if (h.getLastRow() === 0) h.appendRow(HOJAS[n]);
-  });
-  const sobra = ss.getSheetByName('Hoja 1') || ss.getSheetByName('Sheet1');
-  if (sobra && ss.getSheets().length > 1) ss.deleteSheet(sobra);
-  const props = PropertiesService.getScriptProperties();
-  let clave = props.getProperty('CLAVE');
-  if (!clave) {
-    clave = Utilities.getUuid().replace(/-/g, '').slice(0, 20);
-    props.setProperty('CLAVE', clave);
+  let h = ss.getSheetByName('Usuarios');
+  if (!h) {
+    h = ss.insertSheet('Usuarios', 0);
+    h.appendRow(['usuario', 'token', 'hojaId', 'creado']);
+    h.setFrozenRows(1);
   }
-  Logger.log('TU CLAVE PARA BALANCE: ' + clave);
-  return clave;
+  carpeta();
+  try {
+    SpreadsheetApp.getUi().alert('Balance quedó configurado. Ahora implementa la aplicación web y luego usa el menú Balance → Nuevo usuario.');
+  } catch (e) {
+    Logger.log('Balance quedó configurado.');
+  }
 }
 
-function nombreHoja(n) {
-  return { movs: 'Movimientos', estado: 'Estado', bandeja: 'Bandeja' }[n];
+function carpeta() {
+  const it = DriveApp.getFoldersByName(CARPETA);
+  return it.hasNext() ? it.next() : DriveApp.createFolder(CARPETA);
 }
+
+function urlServicio() {
+  const u = ScriptApp.getService().getUrl();
+  if (!u) throw new Error('Primero implementa la aplicación web (Implementar → Nueva implementación).');
+  return u.replace(/\/dev$/, '/exec');
+}
+
+function linkMagico(usuario, token) {
+  const crudo = JSON.stringify({ u: urlServicio(), n: usuario, t: token });
+  const b64 = Utilities.base64EncodeWebSafe(Utilities.newBlob(crudo).getBytes()).replace(/=+$/, '');
+  return APP_URL + '?conectar=' + b64;
+}
+
+function nuevoUsuario() {
+  const ui = SpreadsheetApp.getUi();
+  const r = ui.prompt('Nuevo usuario de Balance', 'Nombre de la persona:', ui.ButtonSet.OK_CANCEL);
+  if (r.getSelectedButton() !== ui.Button.OK) return;
+  const nombre = r.getResponseText().trim();
+  if (!nombre) return;
+  const h = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Usuarios');
+  if (!h) { ui.alert('Primero ejecuta Balance → Configurar.'); return; }
+  const ya = h.getDataRange().getValues().slice(1).some(function (f) { return String(f[0]).toLowerCase() === nombre.toLowerCase(); });
+  if (ya) { ui.alert('Ya existe un usuario con ese nombre.'); return; }
+  const token = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '').slice(0, 8);
+  const hojaUsuario = SpreadsheetApp.create('Balance – ' + nombre);
+  DriveApp.getFileById(hojaUsuario.getId()).moveTo(carpeta());
+  const d = hojaUsuario.getSheets()[0];
+  d.setName('Datos');
+  d.appendRow(['clave', 'valor']);
+  hojaUsuario.insertSheet('Bandeja').appendRow(['id', 'fecha', 'texto']);
+  h.appendRow([nombre, token, hojaUsuario.getId(), new Date()]);
+  mostrarLink(nombre, token);
+}
+
+function verLink() {
+  const ui = SpreadsheetApp.getUi();
+  const r = ui.prompt('Link de Balance', 'Nombre del usuario:', ui.ButtonSet.OK_CANCEL);
+  if (r.getSelectedButton() !== ui.Button.OK) return;
+  const u = buscarPorNombre(r.getResponseText().trim());
+  if (!u) { ui.alert('No encontré ese usuario.'); return; }
+  mostrarLink(u.usuario, u.token);
+}
+
+function mostrarLink(nombre, token) {
+  const link = linkMagico(nombre, token);
+  const html = HtmlService.createHtmlOutput(
+    '<div style="font-family:sans-serif;font-size:14px">' +
+    '<p>Envía este link a <b>' + nombre + '</b> (por ejemplo por WhatsApp). Al abrirlo en su celular, Balance queda conectado y le pide crear su contraseña.</p>' +
+    '<textarea style="width:100%;height:120px" onclick="this.select()">' + link + '</textarea>' +
+    '<p style="color:#a33">Este link es la llave de acceso de esa persona: no lo publiques.</p></div>'
+  ).setWidth(460).setHeight(300);
+  SpreadsheetApp.getUi().showModalDialog(html, 'Link de ' + nombre);
+}
+
+function usuarios() {
+  const h = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Usuarios');
+  if (!h) return [];
+  return h.getDataRange().getValues().slice(1).filter(function (f) { return f[0]; })
+    .map(function (f) { return { usuario: String(f[0]), token: String(f[1]), hojaId: String(f[2]) }; });
+}
+function buscarPorNombre(n) { return usuarios().filter(function (u) { return u.usuario.toLowerCase() === n.toLowerCase(); })[0]; }
+function buscarPorToken(t) { return t ? usuarios().filter(function (u) { return u.token === t; })[0] : null; }
+
+/* ---------- servicio web ---------- */
 
 function doGet(e) { return atender(e.parameter || {}); }
-
 function doPost(e) {
   let p = {};
   try { p = JSON.parse(e.postData.contents); } catch (err) { p = e.parameter || {}; }
@@ -45,71 +118,60 @@ function doPost(e) {
 }
 
 function atender(p) {
-  const clave = PropertiesService.getScriptProperties().getProperty('CLAVE');
-  if (!clave || p.clave !== clave) return json({ ok: false, error: 'Clave incorrecta' });
+  const u = buscarPorToken(p.t || p.token);
+  if (!u) return p.accion === 'anotar' ? texto('No pude anotar: el atajo no tiene un código válido.') : json({ ok: false, error: 'Acceso no válido' });
   const lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
-    if (p.accion === 'leer') return json(Object.assign({ ok: true }, leerTodo()));
-    if (p.accion === 'guardar') { guardarTodo(typeof p.datos === 'string' ? JSON.parse(p.datos) : p.datos); return json({ ok: true }); }
-    if (p.accion === 'anotar') return texto(anotarEnBandeja(p.texto));
-    if (p.accion === 'bandejaOk') { marcarBandeja(p.ids || []); return json({ ok: true }); }
+    const ss = SpreadsheetApp.openById(u.hojaId);
+    if (p.accion === 'leer') return json(leer(ss, u));
+    if (p.accion === 'guardar') { guardar(ss, p); return json({ ok: true }); }
+    if (p.accion === 'anotar') return texto(anotar(ss, p.texto));
+    if (p.accion === 'bandejaOk') { borrarBandeja(ss, p.ids || []); return json({ ok: true }); }
     return json({ ok: false, error: 'Acción desconocida' });
   } finally {
     lock.releaseLock();
   }
 }
 
-function hoja(n) { return SpreadsheetApp.getActiveSpreadsheet().getSheetByName(nombreHoja(n)); }
-
-function leerTodo() {
-  const est = {};
-  hoja('estado').getDataRange().getValues().slice(1).forEach(function (f) {
-    if (f[0]) { try { est[f[0]] = JSON.parse(f[1]); } catch (err) {} }
+function leer(ss, u) {
+  const filas = ss.getSheetByName('Datos').getDataRange().getValues().slice(1);
+  let llaves = null, datos = '';
+  filas.forEach(function (f) {
+    if (f[0] === 'llaves') llaves = JSON.parse(f[1]);
+    else if (String(f[0]).indexOf('datos') === 0) datos += String(f[1]);
   });
-  const movs = hoja('movs').getDataRange().getValues().slice(1).filter(function (f) { return f[0]; }).map(function (f) {
-    return {
-      id: String(f[0]),
-      fecha: f[1] instanceof Date ? Utilities.formatDate(f[1], 'America/Bogota', 'yyyy-MM-dd') : String(f[1]),
-      tipo: String(f[2]), monto: Number(f[3]), eje: f[4] ? String(f[4]) : null,
-      nota: String(f[5] || ''), imprevisto: f[6] === true || f[6] === 'TRUE' || f[6] === 'si'
-    };
-  });
-  const bandeja = hoja('bandeja').getDataRange().getValues().slice(1).filter(function (f) { return f[0] && !f[3]; }).map(function (f) {
-    return { id: String(f[0]), fecha: f[1] instanceof Date ? Utilities.formatDate(f[1], 'America/Bogota', 'yyyy-MM-dd') : String(f[1]), texto: String(f[2]) };
-  });
-  return { estado: est, movs: movs, bandeja: bandeja, vacio: movs.length === 0 && !est.config };
+  const bandeja = ss.getSheetByName('Bandeja').getDataRange().getValues().slice(1).filter(function (f) { return f[0]; })
+    .map(function (f) { return { id: String(f[0]), fecha: f[1] instanceof Date ? Utilities.formatDate(f[1], 'America/Bogota', 'yyyy-MM-dd') : String(f[1]), texto: String(f[2]) }; });
+  return { ok: true, usuario: u.usuario, llaves: llaves, datos: datos ? JSON.parse(datos) : null, bandeja: bandeja };
 }
 
-function guardarTodo(d) {
-  const he = hoja('estado');
-  he.clearContents();
-  he.appendRow(HOJAS.estado);
-  ['config', 'ajustes', 'pactos', 'metas'].forEach(function (k) {
-    he.appendRow([k, JSON.stringify(d[k] || (k === 'config' ? {} : []))]);
-  });
-  const hm = hoja('movs');
-  hm.clearContents();
-  const filas = [HOJAS.movs].concat((d.movs || []).map(function (m) {
-    return [m.id, m.fecha, m.tipo, m.monto, m.eje || '', m.nota || '', m.imprevisto ? 'si' : 'no'];
-  }));
-  hm.getRange(1, 1, filas.length, HOJAS.movs.length).setValues(filas);
-  hm.getRange(2, 2, Math.max(1, filas.length - 1), 1).setNumberFormat('@');
+function guardar(ss, p) {
+  const h = ss.getSheetByName('Datos');
+  const actual = h.getDataRange().getValues().slice(1);
+  let llaves = p.llaves ? JSON.stringify(p.llaves) : null;
+  if (!llaves) actual.forEach(function (f) { if (f[0] === 'llaves') llaves = String(f[1]); });
+  const cifrado = JSON.stringify(p.datos || null);
+  const filas = [['clave', 'valor']];
+  if (llaves) filas.push(['llaves', llaves]);
+  for (let i = 0, k = 0; i < cifrado.length; i += TROZO, k++) filas.push(['datos' + ('000' + k).slice(-4), cifrado.slice(i, i + TROZO)]);
+  h.clearContents();
+  h.getRange(1, 1, filas.length, 2).setValues(filas);
 }
 
-function anotarEnBandeja(t) {
+function anotar(ss, t) {
   t = String(t || '').trim();
   if (!t) return 'No escuché nada para anotar.';
   const hoy = Utilities.formatDate(new Date(), 'America/Bogota', 'yyyy-MM-dd');
-  hoja('bandeja').appendRow([Utilities.getUuid().slice(0, 8), hoy, t, '']);
-  return 'Listo, anotado: ' + t + '. Lo verás en Balance.';
+  ss.getSheetByName('Bandeja').appendRow([Utilities.getUuid().slice(0, 8), hoy, t]);
+  return 'Listo, anotado: ' + t + '.';
 }
 
-function marcarBandeja(ids) {
-  const h = hoja('bandeja');
+function borrarBandeja(ss, ids) {
+  const h = ss.getSheetByName('Bandeja');
   const datos = h.getDataRange().getValues();
-  for (let i = 1; i < datos.length; i++) {
-    if (ids.indexOf(String(datos[i][0])) >= 0) h.getRange(i + 1, 4).setValue('si');
+  for (let i = datos.length - 1; i >= 1; i--) {
+    if (ids.indexOf(String(datos[i][0])) >= 0) h.deleteRow(i + 1);
   }
 }
 

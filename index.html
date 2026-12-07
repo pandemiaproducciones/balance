@@ -9,7 +9,6 @@
 <title>Balance</title>
 <link rel="apple-touch-icon" href="icono-180.png">
 <link rel="icon" type="image/png" href="favicon.png">
-<link rel="manifest" href="manifest.json">
 <style>
 :root{
   --bg:#f6f5f1;--card:#ffffff;--ink:#1d1d1b;--muted:#6b6a66;--line:#e4e2dc;
@@ -204,14 +203,8 @@ nav button.act{color:var(--accent);font-weight:600}
       <button class="btn danger full" id="btnBorrar">Borrar todos los datos</button>
     </div>
     <div class="card">
-      <h2>Conexión con Google Sheets</h2>
-      <p class="small" style="margin:0">Con la conexión, tus datos viven en tu Google Sheet: los ves igual en el celular, en el PC y desde Siri.</p>
-      <label for="nUrl">URL de la aplicación web</label>
-      <input id="nUrl" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off">
-      <label for="nClave">Clave</label>
-      <input id="nClave" type="password" autocomplete="off">
-      <button class="btn pri full" id="btnConectar">Conectar</button>
-      <button class="btn full" id="btnDesconectar">Desconectar</button>
+      <h2>Conexión segura</h2>
+      <div id="conexion"></div>
       <p class="small" id="nEstado"></p>
     </div>
   </section>
@@ -276,34 +269,66 @@ function cargar(){
 function guardarLocal(){ try{ localStorage.setItem(CLAVE, JSON.stringify(D)); }catch(e){ toast('No se pudo guardar en este navegador'); } }
 function guardar(){ guardarLocal(); programarSubida(); }
 
-/* ---------- nube (Google Sheets) ---------- */
-let NUBE=null; try{ NUBE=JSON.parse(localStorage.getItem('balance_nube')||'null'); }catch(e){}
+/* ---------- nube cifrada ---------- */
+let NUBE=null; try{ NUBE=JSON.parse(localStorage.getItem('balance_nube2')||'null'); }catch(e){}
+let LLAVE=null, llavesPend=null, llavesRemotas=null;
 let subidaT=null, subiendo=false, pendiente=false;
+const TE=new TextEncoder(), TD=new TextDecoder();
+function aB64(buf){ const b=new Uint8Array(buf); let s=''; for(let i=0;i<b.length;i+=8192) s+=String.fromCharCode.apply(null,b.subarray(i,i+8192)); return btoa(s); }
+function deB64(t){ const s=atob(t), b=new Uint8Array(s.length); for(let i=0;i<s.length;i++) b[i]=s.charCodeAt(i); return b; }
+function azar(n){ return crypto.getRandomValues(new Uint8Array(n)); }
+async function derivar(secreto, sal){
+  const base=await crypto.subtle.importKey('raw',TE.encode(secreto),'PBKDF2',false,['deriveKey']);
+  return crypto.subtle.deriveKey({name:'PBKDF2',salt:sal,iterations:250000,hash:'SHA-256'},base,{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
+}
+async function envolver(crudo, secreto){
+  const sal=azar(16), iv=azar(12), k=await derivar(secreto,sal);
+  return {s:aB64(sal),i:aB64(iv),c:aB64(await crypto.subtle.encrypt({name:'AES-GCM',iv},k,crudo))};
+}
+async function desenvolver(o, secreto){
+  const k=await derivar(secreto,deB64(o.s));
+  return new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM',iv:deB64(o.i)},k,deB64(o.c)));
+}
+async function usarLlave(crudo){
+  LLAVE=await crypto.subtle.importKey('raw',crudo,'AES-GCM',false,['encrypt','decrypt']);
+  try{ localStorage.setItem('balance_llave',aB64(crudo)); }catch(e){}
+}
+async function cifrar(obj){ const iv=azar(12); return {i:aB64(iv),c:aB64(await crypto.subtle.encrypt({name:'AES-GCM',iv},LLAVE,TE.encode(JSON.stringify(obj))))}; }
+async function descifrar(o){ return JSON.parse(TD.decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:deB64(o.i)},LLAVE,deB64(o.c)))); }
+const normCodigo = c => (c||'').toUpperCase().replace(/[^A-Z0-9]/g,'').replace(/^BAL/,'');
+function nuevoCodigo(){ const A='ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; const r=azar(16); let t=''; for(let i=0;i<16;i++) t+=A[r[i]%A.length]; return 'BAL-'+t.match(/.{4}/g).join('-'); }
+
 async function api(accion, extra){
-  const r=await fetch(NUBE.url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(Object.assign({clave:NUBE.clave,accion},extra||{}))});
-  const t=await r.text(); try{ return JSON.parse(t); }catch(e){ return {ok:false,error:'Respuesta inesperada de Google'}; }
+  const r=await fetch(NUBE.u,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(Object.assign({t:NUBE.t,accion},extra||{}))});
+  const t=await r.text(); try{ return JSON.parse(t); }catch(e){ return {ok:false,error:'Respuesta inesperada del servidor'}; }
 }
 function estadoNube(t){ const el=document.getElementById('nEstado'); if(el) el.textContent=t; }
-function programarSubida(){ if(!NUBE) return; pendiente=true; clearTimeout(subidaT); subidaT=setTimeout(subir,1200); }
+const horaYa = () => new Date().toLocaleTimeString('es-CO',{hour:'2-digit',minute:'2-digit'});
+function programarSubida(){ if(!NUBE||!LLAVE) return; pendiente=true; clearTimeout(subidaT); subidaT=setTimeout(subir,1200); }
 async function subir(){
-  if(!NUBE||subiendo) return;
+  if(!NUBE||!LLAVE||subiendo) return;
   subiendo=true; pendiente=false;
-  try{ const r=await api('guardar',{datos:D}); estadoNube(r.ok?'Sincronizado '+new Date().toLocaleTimeString('es-CO',{hour:'2-digit',minute:'2-digit'}):'Error: '+(r.error||'no se pudo guardar')); }
-  catch(e){ pendiente=true; estadoNube('Sin conexión: se guardó en el celular y se sube después.'); }
+  try{
+    const extra={datos:await cifrar(D)}; if(llavesPend) extra.llaves=llavesPend;
+    const r=await api('guardar',extra);
+    if(r.ok){ if(extra.llaves){ llavesRemotas=extra.llaves; llavesPend=null; } estadoNube('Sincronizado y cifrado · '+horaYa()); }
+    else estadoNube('Error: '+(r.error||'no se pudo guardar'));
+  }catch(e){ pendiente=true; estadoNube('Sin conexión: se guardó en el dispositivo y se sube después.'); }
   subiendo=false; if(pendiente) programarSubida();
 }
-function datosDesdeNube(r){
-  return {config:r.estado.config||D.config, ajustes:r.estado.ajustes||[], pactos:r.estado.pactos||[], metas:r.estado.metas||[], movs:r.movs||[]};
-}
-async function bajar(silencioso){
+async function bajar(){
   if(!NUBE||pendiente||subiendo) return;
-  try{
-    const r=await api('leer');
-    if(!r.ok){ estadoNube('Error: '+(r.error||'')); if(!silencioso) toast('No pude leer tu Google Sheet: '+(r.error||'')); return; }
-    if(r.vacio){ await subir(); }
-    else { D=datosDesdeNube(r); guardarLocal(); render(); estadoNube('Sincronizado '+new Date().toLocaleTimeString('es-CO',{hour:'2-digit',minute:'2-digit'})); }
-    if(r.bandeja&&r.bandeja.length) procesarBandeja(r.bandeja);
-  }catch(e){ estadoNube('Sin conexión: trabajando con lo guardado en el celular.'); }
+  let r;
+  try{ r=await api('leer'); }catch(e){ estadoNube('Sin conexión: trabajando con lo guardado en el dispositivo.'); return; }
+  if(!r.ok){ estadoNube('Error: '+(r.error||'')); return; }
+  llavesRemotas=r.llaves;
+  if(!r.llaves){ if(!LLAVE) return modalCrearClave(); return subir(); }
+  if(!LLAVE) return modalPedirClave(r);
+  if(r.datos){
+    try{ D=await descifrar(r.datos); D.movs=D.movs||[];D.ajustes=D.ajustes||[];D.pactos=D.pactos||[];D.metas=D.metas||[]; guardarLocal(); render(); estadoNube('Sincronizado y cifrado · '+horaYa()); }
+    catch(e){ LLAVE=null; try{ localStorage.removeItem('balance_llave'); }catch(x){} return modalPedirClave(r); }
+  } else await subir();
+  if(r.bandeja&&r.bandeja.length) procesarBandeja(r.bandeja);
 }
 async function procesarBandeja(items){
   ir('anotar');
@@ -312,7 +337,130 @@ async function procesarBandeja(items){
   for(const it of items) procesar(it.texto,false,it.fecha);
   try{ await api('bandejaOk',{ids:items.map(x=>x.id)}); }catch(e){}
 }
-document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible') bajar(true); });
+document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible') bajar(); });
+
+function modalCrearClave(){
+  abrirModal(`<h3>Crea tu contraseña de Balance</h3>
+    <p class="small">Con ella se cifran tus datos antes de salir de este dispositivo. Nadie más puede leerlos, ni siquiera quien administra el sistema.</p>
+    <label for="cc1">Contraseña (mínimo 6 caracteres)</label><input id="cc1" type="password" autocomplete="new-password">
+    <label for="cc2">Repítela</label><input id="cc2" type="password" autocomplete="new-password">
+    <p class="small" id="ccErr" style="color:var(--bad)"></p>
+    <button class="btn pri full" id="ccOk">Crear contraseña</button>`);
+  $('ccOk').onclick=async()=>{
+    const a=$('cc1').value, b=$('cc2').value;
+    if(a.length<6){ $('ccErr').textContent='Debe tener al menos 6 caracteres.'; return; }
+    if(a!==b){ $('ccErr').textContent='Las dos contraseñas no coinciden.'; return; }
+    $('ccOk').disabled=true; $('ccOk').textContent='Preparando…';
+    const crudo=azar(32), codigo=nuevoCodigo();
+    llavesPend={p:await envolver(crudo,a), r:await envolver(crudo,normCodigo(codigo))};
+    await usarLlave(crudo);
+    mostrarCodigo(codigo, async()=>{ await subir(); pintarConexion(); toast('¡Listo! Tus datos quedaron cifrados.'); });
+  };
+}
+function mostrarCodigo(codigo, alTerminar){
+  abrirModal(`<h3>Tu código de recuperación</h3>
+    <p class="small">Si algún día olvidas la contraseña, este código es la única forma de entrar. Guárdalo en un lugar seguro: una foto, un papel o tus notas.</p>
+    <p style="font-size:22px;font-weight:600;text-align:center;letter-spacing:1px;margin:16px 0">${codigo}</p>
+    <button class="btn full" id="cpCopiar">Copiar código</button>
+    <label class="check"><input type="checkbox" id="cpYa"> Ya guardé mi código</label>
+    <button class="btn pri full" id="cpOk" disabled>Continuar</button>`);
+  $('cpCopiar').onclick=()=>{ if(navigator.clipboard) navigator.clipboard.writeText(codigo).then(()=>toast('Código copiado')); };
+  $('cpYa').onchange=()=>{ $('cpOk').disabled=!$('cpYa').checked; };
+  $('cpOk').onclick=()=>{ cerrarModal(); alTerminar&&alTerminar(); };
+}
+function modalPedirClave(r){
+  abrirModal(`<h3>Escribe tu contraseña</h3>
+    <p class="small">Tus datos están cifrados. Escribe tu contraseña para verlos en este dispositivo.</p>
+    <input id="pc1" type="password" autocomplete="current-password">
+    <p class="small" id="pcErr" style="color:var(--bad)"></p>
+    <button class="btn pri full" id="pcOk">Entrar</button>
+    <button class="btn full" id="pcOlvide">Olvidé mi contraseña</button>`);
+  $('pcOk').onclick=async()=>{
+    $('pcOk').disabled=true;
+    try{ await usarLlave(await desenvolver(r.llaves.p,$('pc1').value)); cerrarModal(); bajar(); }
+    catch(e){ $('pcErr').textContent='Contraseña incorrecta.'; $('pcOk').disabled=false; }
+  };
+  $('pcOlvide').onclick=()=>modalRecuperar(r);
+}
+function modalRecuperar(r){
+  abrirModal(`<h3>Recuperar acceso</h3>
+    <p class="small">Escribe tu código de recuperación (empieza por BAL-) y crea una contraseña nueva.</p>
+    <label for="rc0">Código de recuperación</label><input id="rc0" autocomplete="off" autocapitalize="characters">
+    <label for="rc1">Contraseña nueva</label><input id="rc1" type="password" autocomplete="new-password">
+    <label for="rc2">Repítela</label><input id="rc2" type="password" autocomplete="new-password">
+    <p class="small" id="rcErr" style="color:var(--bad)"></p>
+    <button class="btn pri full" id="rcOk">Recuperar</button>`);
+  $('rcOk').onclick=async()=>{
+    const a=$('rc1').value, b=$('rc2').value;
+    if(a.length<6){ $('rcErr').textContent='La contraseña debe tener al menos 6 caracteres.'; return; }
+    if(a!==b){ $('rcErr').textContent='Las dos contraseñas no coinciden.'; return; }
+    let crudo; try{ crudo=await desenvolver(r.llaves.r,normCodigo($('rc0').value)); }catch(e){ $('rcErr').textContent='Ese código no es correcto.'; return; }
+    llavesPend={p:await envolver(crudo,a), r:r.llaves.r};
+    await usarLlave(crudo); cerrarModal(); toast('Acceso recuperado. Tu contraseña cambió.');
+    pendiente=false; await bajar(); await subir();
+  };
+}
+function modalCambiarClave(){
+  if(!llavesRemotas){ toast('Espera a que termine de sincronizar e intenta de nuevo.'); return; }
+  abrirModal(`<h3>Cambiar contraseña</h3>
+    <label for="mc0">Contraseña actual</label><input id="mc0" type="password" autocomplete="current-password">
+    <label for="mc1">Contraseña nueva</label><input id="mc1" type="password" autocomplete="new-password">
+    <label for="mc2">Repítela</label><input id="mc2" type="password" autocomplete="new-password">
+    <p class="small" id="mcErr" style="color:var(--bad)"></p>
+    <button class="btn pri full" id="mcOk">Cambiar</button><button class="btn full" id="mcNo">Cancelar</button>`);
+  $('mcNo').onclick=cerrarModal;
+  $('mcOk').onclick=async()=>{
+    const a=$('mc1').value, b=$('mc2').value;
+    if(a.length<6){ $('mcErr').textContent='Debe tener al menos 6 caracteres.'; return; }
+    if(a!==b){ $('mcErr').textContent='Las dos contraseñas no coinciden.'; return; }
+    let crudo; try{ crudo=await desenvolver(llavesRemotas.p,$('mc0').value); }catch(e){ $('mcErr').textContent='La contraseña actual no es correcta.'; return; }
+    llavesPend={p:await envolver(crudo,a), r:llavesRemotas.r}; cerrarModal(); await subir(); toast('Contraseña cambiada');
+  };
+}
+function modalSiri(){
+  const cod=`${NUBE.u}?accion=anotar&t=${NUBE.t}&texto=`;
+  abrirModal(`<h3>Anotar con Siri</h3>
+    <p class="small">Crea el atajo una sola vez en la app <b>Atajos</b> del iPhone:</p>
+    <ol class="small" style="padding-left:18px;color:var(--ink)">
+      <li>Toca <b>+</b> para un atajo nuevo.</li>
+      <li>Agrega <b>Dictar texto</b> (idioma: Español).</li>
+      <li>Agrega <b>Codificar URL</b>: entrada = Texto dictado.</li>
+      <li>Agrega <b>Texto</b>: pega tu código de Siri y al final inserta la variable <b>Texto codificado</b>.</li>
+      <li>Agrega <b>Obtener contenido de URL</b> (del Texto).</li>
+      <li>Agrega <b>Hablar texto</b> (Contenido de URL).</li>
+      <li>Nómbralo <b>Anotar gasto</b>.</li>
+    </ol>
+    <p class="small">Luego dices: “Oye Siri, anotar gasto” → “peaje 12.500”.</p>
+    <button class="btn pri full" id="srCopiar">Copiar mi código de Siri</button>
+    <p class="small" style="color:var(--bad)">Este código es personal: no lo compartas.</p>
+    <button class="btn full" id="srCerrar">Cerrar</button>`);
+  $('srCopiar').onclick=()=>{ if(navigator.clipboard) navigator.clipboard.writeText(cod).then(()=>toast('Código de Siri copiado'),()=>mostrarTexto(cod)); else mostrarTexto(cod); };
+  $('srCerrar').onclick=cerrarModal;
+}
+function pintarConexion(){
+  const box=$('conexion'); if(!box) return;
+  if(NUBE){
+    box.innerHTML=`<p style="margin:0 0 6px">Conectado como <b>${esc(NUBE.n)}</b>. Tus datos se guardan cifrados.</p>
+      <button class="btn full" id="cxSiri">Configurar Siri</button>
+      <button class="btn full" id="cxClave">Cambiar contraseña</button>
+      <button class="btn full danger" id="cxSalir">Desconectar este dispositivo</button>`;
+    $('cxSiri').onclick=modalSiri; $('cxClave').onclick=modalCambiarClave;
+    $('cxSalir').onclick=()=>{ if(confirm('¿Desconectar este dispositivo? Tus datos siguen guardados y cifrados en la nube.')){ NUBE=null; LLAVE=null; try{ localStorage.removeItem('balance_nube2'); localStorage.removeItem('balance_llave'); }catch(e){} estadoNube(''); pintarConexion(); } };
+  } else {
+    box.innerHTML=`<p class="small" style="margin:0">Pide tu link de conexión a quien administra Balance y ábrelo en este dispositivo. También puedes pegarlo aquí:</p>
+      <input id="cxLink" placeholder="https://…?conectar=…" autocomplete="off" style="margin-top:8px">
+      <button class="btn pri full" id="cxConectar">Conectar</button>`;
+    $('cxConectar').onclick=()=>{ const v=$('cxLink').value.trim(); const m=v.match(/[?&]conectar=([^&\s]+)/); if(!m){ toast('Ese no parece un link de Balance'); return; } conectarCon(m[1]); };
+  }
+}
+function conectarCon(codigo){
+  let o; try{ o=JSON.parse(TD.decode(deB64(codigo.replace(/-/g,'+').replace(/_/g,'/')+'==='.slice((codigo.length+3)%4)))); }catch(e){ toast('El link de conexión está incompleto'); return; }
+  if(!o||!o.u||!o.t){ toast('El link de conexión está incompleto'); return; }
+  if(NUBE&&NUBE.t!==o.t&&!confirm(`Este dispositivo está conectado como ${NUBE.n}. ¿Cambiar a ${o.n}?`)) return;
+  if(!NUBE||NUBE.t!==o.t){ LLAVE=null; try{ localStorage.removeItem('balance_llave'); }catch(e){} }
+  NUBE={u:o.u,n:o.n||'',t:o.t}; try{ localStorage.setItem('balance_nube2',JSON.stringify(NUBE)); }catch(e){}
+  pintarConexion(); estadoNube('Conectando…'); bajar();
+}
 cargar();
 
 let mesVista = mesDe(hoyISO());
@@ -621,7 +769,7 @@ function renderConf(){
   $('cIng').value=confBorrador.ingresoMensual.toLocaleString('es-CO');
   $('cCol').value=String(confBorrador.colchonPct).replace('.',',');
   pintarEjesConf();
-  if(NUBE){ $('nUrl').value=NUBE.url; $('nClave').value=NUBE.clave; }
+  pintarConexion();
 }
 function pintarEjesConf(){
   $('ejesConf').innerHTML=confBorrador.ejes.map((e,i)=>`<div class="ejeconf">
@@ -875,29 +1023,16 @@ $('btnMeta').onclick=()=>{
 };
 $('mSaldo').oninput=()=>{ const n=numDe($('mSaldo').value); $('mSaldo').value=n?n.toLocaleString('es-CO'):''; };
 
-$('btnConectar').onclick=async()=>{
-  const url=$('nUrl').value.trim(), clave=$('nClave').value.trim();
-  if(!/^https:\/\/script\.google\.com\/macros\/s\/.+\/exec$/.test(url)){ toast('La URL debe empezar por https://script.google.com/macros/s/ y terminar en /exec'); return; }
-  if(!clave){ toast('Escribe la clave'); return; }
-  const previo=NUBE; NUBE={url,clave}; estadoNube('Conectando…');
-  let r; try{ r=await api('leer'); }catch(e){ NUBE=previo; estadoNube('No pude conectar. Revisa la URL y tu internet.'); return; }
-  if(!r.ok){ NUBE=previo; estadoNube('No se conectó: '+(r.error||'')); return; }
-  try{ localStorage.setItem('balance_nube',JSON.stringify(NUBE)); }catch(e){}
-  const hayLocal=D.movs.length||D.metas.length||D.config.ingresoMensual;
-  if(r.vacio){ await subir(); toast('¡Conectado! Subí tus datos a tu Google Sheet.'); return; }
-  if(!hayLocal){ D=datosDesdeNube(r); guardarLocal(); render(); toast('¡Conectado! Traje tus datos del Google Sheet.'); return; }
-  abrirModal(`<h3>Ya hay datos en los dos lados</h3><p class="small">Tu Google Sheet tiene ${r.movs.length} movimientos y este dispositivo tiene ${D.movs.length}. ¿Cuáles dejo?</p>
-    <button class="opcion" id="usarNube">Los del Google Sheet<small>Reemplaza lo de este dispositivo</small></button>
-    <button class="opcion" id="usarLocal">Los de este dispositivo<small>Reemplaza lo del Google Sheet</small></button>`);
-  $('usarNube').onclick=()=>{ D=datosDesdeNube(r); guardarLocal(); cerrarModal(); render(); toast('Listo: datos del Google Sheet'); };
-  $('usarLocal').onclick=async()=>{ cerrarModal(); await subir(); toast('Listo: subí los datos de este dispositivo'); };
-};
-$('btnDesconectar').onclick=()=>{ if(!NUBE) return; if(confirm('¿Desconectar de Google Sheets? Tus datos quedan en el Sheet y una copia en este dispositivo.')){ NUBE=null; try{ localStorage.removeItem('balance_nube'); }catch(e){} $('nUrl').value=''; $('nClave').value=''; estadoNube('Sin conexión.'); } };
+
 
 /* ---------- arranque ---------- */
 $('fFecha').value=hoyISO();
 render();
-bajar(true);
+(async()=>{
+  try{ const k=localStorage.getItem('balance_llave'); if(k&&NUBE) await usarLlave(deB64(k)); }catch(e){}
+  const qc=new URLSearchParams(location.search).get('conectar');
+  if(qc) conectarCon(qc); else bajar();
+})();
 burbuja('app','Hola. Dime qué pagaste o pregúntame algo. Escribe “ayuda” para ver todo lo que sé hacer.');
 const q=new URLSearchParams(location.search);
 if(q.get('anotar')){
