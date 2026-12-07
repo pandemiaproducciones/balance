@@ -204,10 +204,15 @@ nav button.act{color:var(--accent);font-weight:600}
       <button class="btn danger full" id="btnBorrar">Borrar todos los datos</button>
     </div>
     <div class="card">
-      <h2>Siri (iPhone)</h2>
-      <p class="small" style="margin:0">Crea un Atajo con “Dictar texto” y luego “Abrir URL” con esta dirección, poniendo el texto dictado al final:</p>
-      <p style="word-break:break-all;font-size:13px"><code id="urlSiri"></code></p>
-      <p class="small">La app anota el gasto sola y te lo confirma en voz alta.</p>
+      <h2>Conexión con Google Sheets</h2>
+      <p class="small" style="margin:0">Con la conexión, tus datos viven en tu Google Sheet: los ves igual en el celular, en el PC y desde Siri.</p>
+      <label for="nUrl">URL de la aplicación web</label>
+      <input id="nUrl" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off">
+      <label for="nClave">Clave</label>
+      <input id="nClave" type="password" autocomplete="off">
+      <button class="btn pri full" id="btnConectar">Conectar</button>
+      <button class="btn full" id="btnDesconectar">Desconectar</button>
+      <p class="small" id="nEstado"></p>
     </div>
   </section>
 </main>
@@ -268,7 +273,46 @@ function cargar(){
   catch(e){ D=porDefecto(); }
   D.movs=D.movs||[];D.ajustes=D.ajustes||[];D.pactos=D.pactos||[];D.metas=D.metas||[];
 }
-function guardar(){ try{ localStorage.setItem(CLAVE, JSON.stringify(D)); }catch(e){ toast('No se pudo guardar en este navegador'); } }
+function guardarLocal(){ try{ localStorage.setItem(CLAVE, JSON.stringify(D)); }catch(e){ toast('No se pudo guardar en este navegador'); } }
+function guardar(){ guardarLocal(); programarSubida(); }
+
+/* ---------- nube (Google Sheets) ---------- */
+let NUBE=null; try{ NUBE=JSON.parse(localStorage.getItem('balance_nube')||'null'); }catch(e){}
+let subidaT=null, subiendo=false, pendiente=false;
+async function api(accion, extra){
+  const r=await fetch(NUBE.url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(Object.assign({clave:NUBE.clave,accion},extra||{}))});
+  const t=await r.text(); try{ return JSON.parse(t); }catch(e){ return {ok:false,error:'Respuesta inesperada de Google'}; }
+}
+function estadoNube(t){ const el=document.getElementById('nEstado'); if(el) el.textContent=t; }
+function programarSubida(){ if(!NUBE) return; pendiente=true; clearTimeout(subidaT); subidaT=setTimeout(subir,1200); }
+async function subir(){
+  if(!NUBE||subiendo) return;
+  subiendo=true; pendiente=false;
+  try{ const r=await api('guardar',{datos:D}); estadoNube(r.ok?'Sincronizado '+new Date().toLocaleTimeString('es-CO',{hour:'2-digit',minute:'2-digit'}):'Error: '+(r.error||'no se pudo guardar')); }
+  catch(e){ pendiente=true; estadoNube('Sin conexión: se guardó en el celular y se sube después.'); }
+  subiendo=false; if(pendiente) programarSubida();
+}
+function datosDesdeNube(r){
+  return {config:r.estado.config||D.config, ajustes:r.estado.ajustes||[], pactos:r.estado.pactos||[], metas:r.estado.metas||[], movs:r.movs||[]};
+}
+async function bajar(silencioso){
+  if(!NUBE||pendiente||subiendo) return;
+  try{
+    const r=await api('leer');
+    if(!r.ok){ estadoNube('Error: '+(r.error||'')); if(!silencioso) toast('No pude leer tu Google Sheet: '+(r.error||'')); return; }
+    if(r.vacio){ await subir(); }
+    else { D=datosDesdeNube(r); guardarLocal(); render(); estadoNube('Sincronizado '+new Date().toLocaleTimeString('es-CO',{hour:'2-digit',minute:'2-digit'})); }
+    if(r.bandeja&&r.bandeja.length) procesarBandeja(r.bandeja);
+  }catch(e){ estadoNube('Sin conexión: trabajando con lo guardado en el celular.'); }
+}
+async function procesarBandeja(items){
+  ir('anotar');
+  burbuja('app',`Tienes ${items.length} ${items.length===1?'anotación':'anotaciones'} desde Siri:`);
+  porVoz=false;
+  for(const it of items) procesar(it.texto,false,it.fecha);
+  try{ await api('bandejaOk',{ids:items.map(x=>x.id)}); }catch(e){}
+}
+document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible') bajar(true); });
 cargar();
 
 let mesVista = mesDe(hoyISO());
@@ -577,7 +621,7 @@ function renderConf(){
   $('cIng').value=confBorrador.ingresoMensual.toLocaleString('es-CO');
   $('cCol').value=String(confBorrador.colchonPct).replace('.',',');
   pintarEjesConf();
-  $('urlSiri').textContent=location.origin+location.pathname+'?auto=1&anotar=';
+  if(NUBE){ $('nUrl').value=NUBE.url; $('nClave').value=NUBE.clave; }
 }
 function pintarEjesConf(){
   $('ejesConf').innerHTML=confBorrador.ejes.map((e,i)=>`<div class="ejeconf">
@@ -700,8 +744,9 @@ function preguntarEje(r, onElegir){
   const acc=D.config.ejes.map(e=>[e.nombre,()=>onElegir(e.id)]);
   responder(`¿A qué eje va “${esc(r.nota||'esto')}”?`, acc);
 }
-function procesar(texto, auto){
+function procesar(texto, auto, fechaDada){
   texto=(texto||'').trim(); if(!texto) return;
+  const F=fechaDada||hoyISO();
   burbuja('yo', esc(texto));
   const n=norm(texto).replace(/[¿?¡!]/g,' ').replace(/\s+/g,' ').trim();
   let m;
@@ -752,12 +797,12 @@ function procesar(texto, auto){
     return responder('No entendí el valor. Prueba con “peaje 12.500” o escribe “ayuda” para ver lo que sé hacer.');
   }
   if(r.tipo==='ingreso'||r.eje){
-    return responder(registrar({fecha:hoyISO(),tipo:r.tipo,monto:r.monto,eje:r.eje,nota:r.nota,imprevisto:r.imprevisto},false)+(r.montoAprendido?' (Usé el mismo valor de la última vez.)':''));
+    return responder(registrar({fecha:F,tipo:r.tipo,monto:r.monto,eje:r.eje,nota:r.nota,imprevisto:r.imprevisto},false)+(r.montoAprendido?' (Usé el mismo valor de la última vez.)':''));
   }
   if(auto) decir('No supe a qué eje va. Te pregunto en la app.');
   preguntarEje(r, id=>{
     const ap=aprender(r.nota,id);
-    responder(registrar({fecha:hoyISO(),tipo:'gasto',monto:r.monto,eje:id,nota:r.nota,imprevisto:r.imprevisto},false)+ap);
+    responder(registrar({fecha:F,tipo:'gasto',monto:r.monto,eje:id,nota:r.nota,imprevisto:r.imprevisto},false)+ap);
   });
 }
 $('btnRapido').onclick=()=>{ const t=$('txtRapido').value; $('txtRapido').value=''; porVoz=false; procesar(t,false); };
@@ -830,9 +875,29 @@ $('btnMeta').onclick=()=>{
 };
 $('mSaldo').oninput=()=>{ const n=numDe($('mSaldo').value); $('mSaldo').value=n?n.toLocaleString('es-CO'):''; };
 
+$('btnConectar').onclick=async()=>{
+  const url=$('nUrl').value.trim(), clave=$('nClave').value.trim();
+  if(!/^https:\/\/script\.google\.com\/macros\/s\/.+\/exec$/.test(url)){ toast('La URL debe empezar por https://script.google.com/macros/s/ y terminar en /exec'); return; }
+  if(!clave){ toast('Escribe la clave'); return; }
+  const previo=NUBE; NUBE={url,clave}; estadoNube('Conectando…');
+  let r; try{ r=await api('leer'); }catch(e){ NUBE=previo; estadoNube('No pude conectar. Revisa la URL y tu internet.'); return; }
+  if(!r.ok){ NUBE=previo; estadoNube('No se conectó: '+(r.error||'')); return; }
+  try{ localStorage.setItem('balance_nube',JSON.stringify(NUBE)); }catch(e){}
+  const hayLocal=D.movs.length||D.metas.length||D.config.ingresoMensual;
+  if(r.vacio){ await subir(); toast('¡Conectado! Subí tus datos a tu Google Sheet.'); return; }
+  if(!hayLocal){ D=datosDesdeNube(r); guardarLocal(); render(); toast('¡Conectado! Traje tus datos del Google Sheet.'); return; }
+  abrirModal(`<h3>Ya hay datos en los dos lados</h3><p class="small">Tu Google Sheet tiene ${r.movs.length} movimientos y este dispositivo tiene ${D.movs.length}. ¿Cuáles dejo?</p>
+    <button class="opcion" id="usarNube">Los del Google Sheet<small>Reemplaza lo de este dispositivo</small></button>
+    <button class="opcion" id="usarLocal">Los de este dispositivo<small>Reemplaza lo del Google Sheet</small></button>`);
+  $('usarNube').onclick=()=>{ D=datosDesdeNube(r); guardarLocal(); cerrarModal(); render(); toast('Listo: datos del Google Sheet'); };
+  $('usarLocal').onclick=async()=>{ cerrarModal(); await subir(); toast('Listo: subí los datos de este dispositivo'); };
+};
+$('btnDesconectar').onclick=()=>{ if(!NUBE) return; if(confirm('¿Desconectar de Google Sheets? Tus datos quedan en el Sheet y una copia en este dispositivo.')){ NUBE=null; try{ localStorage.removeItem('balance_nube'); }catch(e){} $('nUrl').value=''; $('nClave').value=''; estadoNube('Sin conexión.'); } };
+
 /* ---------- arranque ---------- */
 $('fFecha').value=hoyISO();
 render();
+bajar(true);
 burbuja('app','Hola. Dime qué pagaste o pregúntame algo. Escribe “ayuda” para ver todo lo que sé hacer.');
 const q=new URLSearchParams(location.search);
 if(q.get('anotar')){
