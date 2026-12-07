@@ -7,6 +7,8 @@
  *  3) Implementar → Nueva implementación → Aplicación web
  *     (Ejecutar como: yo · Quién tiene acceso: cualquier usuario).
  *  4) En la hoja aparece el menú "Balance" → "Nuevo usuario".
+ *     También basta con escribir un nombre en la columna A de "Usuarios":
+ *     en un minuto aparece su link en la columna E.
  *
  * Los datos de cada usuario llegan cifrados desde la app: el administrador
  * no puede leerlos. Solo el texto dictado a Siri llega legible y se borra
@@ -16,6 +18,8 @@
 const APP_URL = 'https://pandemiaproducciones.github.io/balance/';
 const CARPETA = 'Balance – usuarios';
 const TROZO = 40000;
+// URL de tu aplicación web (termina en /exec). Si la dejas vacía, se detecta sola.
+const URL_FIJA = '';
 
 function onOpen() {
   SpreadsheetApp.getUi().createMenu('Balance')
@@ -30,9 +34,12 @@ function configurar() {
   let h = ss.getSheetByName('Usuarios');
   if (!h) {
     h = ss.insertSheet('Usuarios', 0);
-    h.appendRow(['usuario', 'token', 'hojaId', 'creado']);
+    h.appendRow(['usuario', 'token', 'hojaId', 'creado', 'link']);
     h.setFrozenRows(1);
   }
+  if (h.getRange(1, 5).getValue() !== 'link') h.getRange(1, 5).setValue('link');
+  const ya = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'procesarPendientes'; });
+  if (!ya) ScriptApp.newTrigger('procesarPendientes').timeBased().everyMinutes(1).create();
   carpeta();
   try {
     SpreadsheetApp.getUi().alert('Balance quedó configurado. Ahora implementa la aplicación web y luego usa el menú Balance → Nuevo usuario.');
@@ -47,6 +54,7 @@ function carpeta() {
 }
 
 function urlServicio() {
+  if (URL_FIJA) return URL_FIJA;
   const u = ScriptApp.getService().getUrl();
   if (!u) throw new Error('Primero implementa la aplicación web (Implementar → Nueva implementación).');
   return u.replace(/\/dev$/, '/exec');
@@ -68,6 +76,12 @@ function nuevoUsuario() {
   if (!h) { ui.alert('Primero ejecuta Balance → Configurar.'); return; }
   const ya = h.getDataRange().getValues().slice(1).some(function (f) { return String(f[0]).toLowerCase() === nombre.toLowerCase(); });
   if (ya) { ui.alert('Ya existe un usuario con ese nombre.'); return; }
+  const token = crearUsuario(h, nombre, 0);
+  mostrarLink(nombre, token);
+}
+
+/** Crea la hoja y el token de un usuario. fila = 0 agrega una fila nueva. */
+function crearUsuario(h, nombre, fila) {
   const token = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '').slice(0, 8);
   const hojaUsuario = SpreadsheetApp.create('Balance – ' + nombre);
   DriveApp.getFileById(hojaUsuario.getId()).moveTo(carpeta());
@@ -75,8 +89,28 @@ function nuevoUsuario() {
   d.setName('Datos');
   d.appendRow(['clave', 'valor']);
   hojaUsuario.insertSheet('Bandeja').appendRow(['id', 'fecha', 'texto']);
-  h.appendRow([nombre, token, hojaUsuario.getId(), new Date()]);
-  mostrarLink(nombre, token);
+  const datos = [nombre, token, hojaUsuario.getId(), new Date(), linkMagico(nombre, token)];
+  if (fila) h.getRange(fila, 1, 1, 5).setValues([datos]); else h.appendRow(datos);
+  return token;
+}
+
+/** Disparador cada minuto: crea los usuarios escritos a mano en la columna A. */
+function procesarPendientes() {
+  const h = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Usuarios');
+  if (!h) return;
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(5000)) return;
+  try {
+    const filas = h.getDataRange().getValues();
+    for (let i = 1; i < filas.length; i++) {
+      const nombre = String(filas[i][0]).trim();
+      if (!nombre) continue;
+      if (!filas[i][1]) crearUsuario(h, nombre, i + 1);
+      else if (!filas[i][4]) h.getRange(i + 1, 5).setValue(linkMagico(nombre, String(filas[i][1])));
+    }
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 function verLink() {
@@ -103,6 +137,7 @@ function usuarios() {
   const h = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Usuarios');
   if (!h) return [];
   return h.getDataRange().getValues().slice(1).filter(function (f) { return f[0]; })
+    .filter(function (f) { return f[1]; })
     .map(function (f) { return { usuario: String(f[0]), token: String(f[1]), hojaId: String(f[2]) }; });
 }
 function buscarPorNombre(n) { return usuarios().filter(function (u) { return u.usuario.toLowerCase() === n.toLowerCase(); })[0]; }
