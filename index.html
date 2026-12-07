@@ -319,7 +319,7 @@ async function subir(){
 async function bajar(){
   if(!NUBE||pendiente||subiendo) return;
   let r;
-  try{ r=await api('leer'); }catch(e){ estadoNube('Sin conexión: trabajando con lo guardado en el dispositivo.'); return; }
+  try{ r=await api('leer'); }catch(e){ estadoNube('No pude conectar con el servidor ('+(e&&e.message||e)+'). Toca “Probar conexión”.'); return; }
   if(!r.ok){ estadoNube('Error: '+(r.error||'')); return; }
   llavesRemotas=r.llaves;
   if(!r.llaves){ if(!LLAVE) return modalCrearClave(); return subir(); }
@@ -441,9 +441,16 @@ function pintarConexion(){
   const box=$('conexion'); if(!box) return;
   if(NUBE){
     box.innerHTML=`<p style="margin:0 0 6px">Conectado como <b>${esc(NUBE.n)}</b>. Tus datos se guardan cifrados.</p>
+      <button class="btn full" id="cxProbar">Probar conexión</button>
       <button class="btn full" id="cxSiri">Configurar Siri</button>
       <button class="btn full" id="cxClave">Cambiar contraseña</button>
       <button class="btn full danger" id="cxSalir">Desconectar este dispositivo</button>`;
+    $('cxProbar').onclick=async()=>{
+      estadoNube('Probando…'); const res=[];
+      try{ const t=await (await fetch(NUBE.u+'?accion=ping&t='+encodeURIComponent(NUBE.t))).text(); res.push('Lectura: OK ('+t.slice(0,40)+')'); }catch(e){ res.push('Lectura: FALLA ('+e.message+')'); }
+      try{ const r=await api('leer'); res.push('Envío: '+(r.ok?'OK':'responde con error: '+r.error)); }catch(e){ res.push('Envío: FALLA ('+e.message+')'); }
+      estadoNube(res.join(' · ')); if(res.every(x=>/OK/.test(x))) bajar();
+    };
     $('cxSiri').onclick=modalSiri; $('cxClave').onclick=modalCambiarClave;
     $('cxSalir').onclick=()=>{ if(confirm('¿Desconectar este dispositivo? Tus datos siguen guardados y cifrados en la nube.')){ NUBE=null; LLAVE=null; try{ localStorage.removeItem('balance_nube2'); localStorage.removeItem('balance_llave'); }catch(e){} estadoNube(''); pintarConexion(); } };
   } else {
