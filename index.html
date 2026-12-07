@@ -81,6 +81,11 @@ nav button.act{color:var(--accent);font-weight:600}
 .ejeconf{border:1px solid var(--line);border-radius:12px;padding:10px;margin-top:10px}
 .pacto{font-size:14px;padding:8px 0;border-bottom:1px solid var(--line)}
 .pacto:last-child{border-bottom:none}
+.chat{max-height:360px;overflow-y:auto;display:flex;flex-direction:column;gap:8px}
+.burb{padding:9px 12px;border-radius:14px;max-width:88%;font-size:15px}
+.burb.yo{align-self:flex-end;background:var(--accent);color:#fff;border-bottom-right-radius:4px}
+.burb.app{align-self:flex-start;background:var(--bg);border:1px solid var(--line);border-bottom-left-radius:4px}
+.burb .acciones{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 </style>
 </head>
 <body>
@@ -117,11 +122,11 @@ nav button.act{color:var(--accent);font-weight:600}
   <!-- ANOTAR -->
   <section class="vista" id="v-anotar">
     <div class="card">
-      <h2>Anotar rápido</h2>
-      <button class="mic" id="btnMic">🎙️ Dictar gasto</button>
-      <p class="small" style="margin:8px 0 0">Ejemplos: “peaje 12.500”, “almuerzo 25 mil imprevisto”, “madera 180 mil”, “ingreso 300 mil reparación”.</p>
-      <label for="txtRapido">O escríbelo como lo dirías</label>
-      <div class="fila"><input id="txtRapido" placeholder="mercado 150 mil"><button class="btn pri" id="btnRapido" style="flex:0 0 auto">Listo</button></div>
+      <h2>Asistente</h2>
+      <div id="chat" class="chat"></div>
+      <div class="fila" style="margin-top:10px"><input id="txtRapido" placeholder="peaje 12.500 · ¿cómo voy?" enterkeyhint="send" autocomplete="off"><button class="btn pri" id="btnRapido" style="flex:0 0 auto">Enviar</button></div>
+      <button class="mic" id="btnMic" style="margin-top:10px">🎙️ Hablar</button>
+      <p class="small" id="micAyuda" style="margin:8px 0 0"></p>
     </div>
     <div class="card">
       <h2>Anotar con detalle</h2>
@@ -206,7 +211,7 @@ nav button.act{color:var(--accent);font-weight:600}
 
 <nav>
   <button data-v="inicio" class="act"><span class="i">◈</span>Inicio</button>
-  <button data-v="anotar"><span class="i">＋</span>Anotar</button>
+  <button data-v="anotar"><span class="i">💬</span>Asistente</button>
   <button data-v="movs"><span class="i">☰</span>Movimientos</button>
   <button data-v="metas"><span class="i">◎</span>Metas</button>
   <button data-v="ajustes"><span class="i">⚙</span>Ajustes</button>
@@ -292,7 +297,7 @@ function palabrasANumero(txt){
 }
 function extraerMonto(t){
   const s=norm(t);
-  const r=/\$?\s*(\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d+)?)\s*(mil|millon(?:es)?|k|lucas?)?/;
+  const r=/\$?\s*(\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d+)?)\s*(millon(?:es)?|mil|k|lucas?)?\b/;
   const m=s.match(r);
   if(m){
     let base=m[1];
@@ -322,7 +327,7 @@ function interpretar(texto){
   const imprevisto=/imprevist/.test(norm(t));
   const esIngreso=/^\s*(ingreso|me pagaron|recibi|entraron|venta|vendi)\b/.test(norm(t));
   const {monto,resto}=extraerMonto(t);
-  let nota=resto.replace(/\bimprevistos?\b/g,'').replace(/\b(ingreso|me pagaron|recibi|entraron|pesos|de|en|por|el|la|un|una|gaste|pague|anotar|gasto)\b/g,' ').replace(/[^a-z0-9ñ ]/g,' ').replace(/\s+/g,' ').trim();
+  let nota=resto.replace(/\bimprevistos?\b/g,'').replace(/\b(ingreso|me pagaron|recibi|entraron|pesos|de|en|por|el|la|los|las|un|una|unos|unas|gaste|gastamos|pague|pagamos|compre|compramos|acabo|acabe|me|mi|mis|tome|saque|hice|anotar|gasto|y|con|del|al)\b/g,' ').replace(/[^a-z0-9ñ ]/g,' ').replace(/\s+/g,' ').trim();
   const eje=esIngreso?null:detectarEje(t);
   let montoFinal=monto;
   if(!montoFinal && nota){
@@ -336,19 +341,24 @@ function interpretar(texto){
 function registrar(mov, hablar){
   mov.id=uid(); D.movs.push(mov); guardar();
   const e=ejeById(mov.eje);
-  const msg = mov.tipo==='ingreso' ? `Anotado: ingreso de ${fmt(mov.monto)}` : `Anotado: ${mov.nota||'gasto'}, ${fmt(mov.monto)} en ${e?e.nombre:'sin eje'}`;
-  toast(msg);
-  if(hablar) decir(msg.replace('$','') + ' pesos');
-  if(mov.tipo==='gasto') revisarDespuesDeGasto(mov);
+  const msg = mov.tipo==='ingreso' ? `Anotado: ingreso de ${fmt(mov.monto)}.` : `Anotado: ${mov.nota||'gasto'}, ${fmt(mov.monto)} en ${e?e.nombre:'sin eje'}.`;
+  const extra = mov.tipo==='gasto' ? revisarDespuesDeGasto(mov) : '';
+  const todo = msg + (extra?' '+extra:'');
+  if(!$('v-anotar').classList.contains('act')) toast(todo);
+  if(hablar) decir(todo);
   render();
+  return todo;
 }
 function revisarDespuesDeGasto(mov){
-  const m=mesDe(mov.fecha), e=ejeById(mov.eje); if(!e) return;
+  const m=mesDe(mov.fecha), e=ejeById(mov.eje); if(!e) return '';
   const gastado=gastoEje(m,mov.eje), pres=presupuesto(m,mov.eje);
   const exceso=gastado-pres;
-  if(mov.imprevisto && exceso>0) abrirModalImprevisto(mov, Math.min(exceso, mov.monto));
-  else if(mov.imprevisto) toast(`Imprevisto anotado. ${e.nombre} sigue dentro de lo pactado.`);
-  else if(exceso>0 && exceso<=mov.monto) toast(`${e.nombre} pasó lo pactado este mes por ${fmt(exceso)}.`);
+  if(mov.imprevisto && exceso>0){ abrirModalImprevisto(mov, Math.min(exceso, mov.monto)); return `Con esto ${e.nombre} pasó lo pactado: escoge cómo reacomodarlo.`; }
+  if(mov.imprevisto) return `Fue imprevisto, pero ${e.nombre} sigue dentro de lo pactado.`;
+  if(exceso>0) return `Ojo: ${e.nombre} va ${fmt(exceso)} por encima de lo pactado este mes.`;
+  const dia=new Date().getDate();
+  if(pres>0 && gastado/pres>=0.8 && dia<=20 && mesDe(hoyISO())===m) return `Ojo: ${e.nombre} ya va en ${Math.round(gastado/pres*100)}% de lo pactado y apenas vamos en el día ${dia}.`;
+  return pres>0?`Te quedan ${fmt(pres-gastado)} en ${e.nombre}.`:'';
 }
 
 /* ---------- modal de imprevisto ---------- */
@@ -629,24 +639,128 @@ $('btnResumen').onclick=()=>{
 };
 function mostrarTexto(t){ abrirModal(`<h3>Resumen para Claude</h3><p class="small">Copia este texto y pégalo en el chat.</p><textarea style="min-height:260px">${esc(t)}</textarea><button class="btn full" id="cerrarRes">Cerrar</button>`); $('cerrarRes').onclick=cerrarModal; }
 
-/* ---------- anotar ---------- */
-function anotarDesdeTexto(texto, auto){
-  const r=interpretar(texto);
-  if(!r.monto){ toast('No entendí el valor. Intenta “peaje 12.500”.'); if(auto) decir('No entendí el valor'); return; }
-  if(auto && (r.tipo==='ingreso'||r.eje)){
-    registrar({fecha:hoyISO(),tipo:r.tipo,monto:r.monto,eje:r.eje,nota:r.nota,imprevisto:r.imprevisto},true);
-    return;
+/* ---------- asistente ---------- */
+let porVoz=false;
+function burbuja(quien, html, acciones){
+  const div=document.createElement('div'); div.className='burb '+quien; div.innerHTML=html;
+  if(acciones&&acciones.length){
+    const a=document.createElement('div'); a.className='acciones';
+    acciones.forEach(([txt,fn])=>{ const b=document.createElement('button'); b.className='btn peq'; b.textContent=txt; b.onclick=()=>{ a.querySelectorAll('button').forEach(x=>x.disabled=true); fn(); }; a.appendChild(b); });
+    div.appendChild(a);
   }
-  ir('anotar');
-  $('fTipo').value=r.tipo; $('fFecha').value=hoyISO(); $('fMonto').value=r.monto.toLocaleString('es-CO');
-  if(r.eje) $('fEje').value=r.eje;
-  $('fNota').value=r.nota; $('fImp').checked=r.imprevisto; filaEje();
-  toast(r.eje||r.tipo==='ingreso'?'Revisa y guarda':'No supe a qué eje va: escógelo y guarda');
+  const c=$('chat'); c.appendChild(div); c.scrollTop=c.scrollHeight;
 }
-$('btnRapido').onclick=()=>{ const t=$('txtRapido').value; if(!t.trim()) return; const r=interpretar(t);
-  if(r.monto&&(r.eje||r.tipo==='ingreso')){ registrar({fecha:hoyISO(),tipo:r.tipo,monto:r.monto,eje:r.eje,nota:r.nota,imprevisto:r.imprevisto},false); $('txtRapido').value=''; }
-  else anotarDesdeTexto(t,false); };
+function responder(html, acciones){
+  burbuja('app', html, acciones);
+  if(porVoz){ const tmp=document.createElement('div'); tmp.innerHTML=html; decir(tmp.textContent); }
+}
+function buscarEje(txt){
+  const t=norm(txt).replace(/^(el|la|eje|de)\s+/g,'').trim(); if(!t) return null;
+  return D.config.ejes.find(e=>norm(e.nombre)===t) || D.config.ejes.find(e=>norm(e.nombre).includes(t)||t.includes(norm(e.nombre))) || null;
+}
+function aprender(palabra, ejeId){
+  const p=norm(palabra).split(' ')[0]; const e=ejeById(ejeId);
+  if(!p||p.length<3||!e) return '';
+  const lista=(e.palabras||'').split(',').map(x=>norm(x)).filter(Boolean);
+  if(lista.includes(p)) return '';
+  D.config.ejes.forEach(x=>{ x.palabras=(x.palabras||'').split(',').map(y=>y.trim()).filter(y=>y&&norm(y)!==p).join(', '); });
+  e.palabras=(e.palabras?e.palabras+', ':'')+p; guardar();
+  return ` Aprendí que “${esc(p)}” va a ${esc(e.nombre)}.`;
+}
+function ayuda(){
+  responder(`Puedo ayudarte con esto:<br>• <b>Anotar</b>: “peaje 12.500”, “almuerzo 25 mil imprevisto”, “ingreso 300 mil”<br>• <b>Consultar</b>: “¿cómo voy?”, “¿cuánto me queda en transporte?”<br>• <b>Preguntar antes de gastar</b>: “¿me da para un concierto de 150 mil?”<br>• <b>Abonar a una meta</b>: “abona 500 mil a Nu”<br>• <b>Configurar</b>: “sube vida social a 15%”, “crea un eje Mascotas con 5%”, “quita el eje Mascotas”`);
+}
+function resumenMes(){
+  const m=mesDe(hoyISO()), ing=ingresosMes(m), gas=gastoTotal(m);
+  const pasados=D.config.ejes.filter(e=>gastoEje(m,e.id)>presupuesto(m,e.id)+1);
+  const cerca=D.config.ejes.filter(e=>{const p=presupuesto(m,e.id),g=gastoEje(m,e.id);return p>0&&g/p>=0.8&&g<=p+1;});
+  let t=`En ${nombreMes(m)} llevas ${fmt(gas)} gastados de ${fmt(ing)}. Te quedan ${fmt(ing-gas)} y ${fmt(colchonRestante(m))} en el colchón.`;
+  t+= pasados.length?` Pasados de lo pactado: ${pasados.map(e=>esc(e.nombre)).join(', ')}.`:' Ningún eje se ha pasado de lo pactado.';
+  if(cerca.length) t+=` Cerca del tope: ${cerca.map(e=>esc(e.nombre)).join(', ')}.`;
+  responder(t);
+}
+function consultaGasto(monto, ejeId, nota){
+  const m=mesDe(hoyISO()), e=ejeById(ejeId);
+  const libre=presupuesto(m,ejeId)-gastoEje(m,ejeId), col=colchonRestante(m), disp=ingresosMes(m)-gastoTotal(m);
+  const que=nota?`“${esc(nota)}” de ${fmt(monto)}`:fmt(monto);
+  if(monto<=libre){
+    responder(`Sí te da. En ${esc(e.nombre)} te quedan ${fmt(libre)}; después de ${que} quedarían ${fmt(libre-monto)}.`,[['Anotarlo ya',()=>responder(registrar({fecha:hoyISO(),tipo:'gasto',monto,eje:ejeId,nota:nota||'',imprevisto:false},false))]]);
+  } else if(monto<=libre+col){
+    responder(`No cabe en ${esc(e.nombre)}: te quedan ${fmt(Math.max(0,libre))}. Te faltarían ${fmt(monto-Math.max(0,libre))}, que podrías cubrir con el colchón (tiene ${fmt(col)}). Otras opciones: quitárselo a otro eje o dejarlo para ${nombreMes(sumarMes(m,1))}.`,
+      [['Anotarlo como imprevisto',()=>responder(registrar({fecha:hoyISO(),tipo:'gasto',monto,eje:ejeId,nota:nota||'',imprevisto:true},false))],['Mejor no',()=>responder('Listo, no anoto nada.')]]);
+  } else {
+    const metas=D.metas.filter(x=>x.elegida&&x.saldo>0).map(x=>`“${esc(x.nombre)}”`);
+    responder(`Siendo claros: no da sin desbalancear el plan. En ${esc(e.nombre)} te quedan ${fmt(Math.max(0,libre))} y en el colchón ${fmt(col)}; te faltarían ${fmt(monto-Math.max(0,libre)-col)}. ${disp>=monto?'La plata existe en otros ejes, pero sacarla de ahí':'Además, no te alcanza con lo que queda del mes, y hacerlo'} afectaría tus pactos${metas.length?' (como '+metas.join(', ')+')':''}. Opciones: esperar a ${nombreMes(sumarMes(m,1))}, recortar otro eje o correr una meta.`);
+  }
+}
+function preguntarEje(r, onElegir){
+  const acc=D.config.ejes.map(e=>[e.nombre,()=>onElegir(e.id)]);
+  responder(`¿A qué eje va “${esc(r.nota||'esto')}”?`, acc);
+}
+function procesar(texto, auto){
+  texto=(texto||'').trim(); if(!texto) return;
+  burbuja('yo', esc(texto));
+  const n=norm(texto).replace(/[¿?¡!]/g,' ').replace(/\s+/g,' ').trim();
+  let m;
+  if(/^(ayuda|que puedes hacer|que sabes hacer|comandos)/.test(n)) return ayuda();
+  if(/(como voy|como va el mes|resumen|como estoy)/.test(n)) return resumenMes();
+  if((m=n.match(/^(?:sube|subir|baja|bajar|pon|poner|cambia|cambiar|deja|dejar|ajusta|ajustar)\s+(?:el\s+eje\s+|a\s+)?(.+?)\s+(?:a|al|en)\s+(\d+(?:[.,]\d+)?)\s*(?:%|por ?ciento)?$/))){
+    const e=buscarEje(m[1]); if(!e) return responder(`No encontré el eje “${esc(m[1])}”. Tus ejes son: ${D.config.ejes.map(x=>esc(x.nombre)).join(', ')}.`);
+    const v=Number(m[2].replace(',','.')), antes=e.ideal; e.ideal=v; pactar(`Cambié lo pactado: ${e.nombre} de ${antes}% a ${v}%.`); guardar(); render();
+    const suma=D.config.ejes.reduce((a,x)=>a+x.ideal,0)+D.config.colchonPct;
+    return responder(`Listo: ${esc(e.nombre)} pasa de ${pct(antes)} a ${pct(v)}. Ejes y colchón suman ${pct(suma)} de tus ingresos.${suma>100?' Ojo: pasas del 100%, el plan no cuadra; toca bajar otro eje.':''}`);
+  }
+  if((m=n.match(/^(?:crea|crear|agrega|agregar|anade|nuevo)\s+(?:un\s+)?(?:nuevo\s+)?eje\s+(?:de\s+|llamado\s+|para\s+)?(.+?)(?:\s+(?:con|de|al?)\s+(\d+(?:[.,]\d+)?)\s*(?:%|por ?ciento)?)?$/))){
+    const nombre=m[1].trim().replace(/^\w/,c=>c.toUpperCase()), v=m[2]?Number(m[2].replace(',','.')):0;
+    if(buscarEje(nombre)) return responder(`Ya tienes un eje parecido: ${esc(buscarEje(nombre).nombre)}.`);
+    D.config.ejes.push({id:'eje'+uid(),nombre,color:'#888780',ideal:v,palabras:norm(nombre)}); pactar(`Agregué el eje ${nombre} con ${v}%.`); guardar(); render();
+    return responder(`Creé el eje <b>${esc(nombre)}</b> con ${pct(v)}. En Ajustes le puedes cambiar el color y agregarle palabras.`);
+  }
+  if((m=n.match(/^(?:quita|quitar|borra|borrar|elimina|eliminar)\s+(?:el\s+)?eje\s+(.+)$/))){
+    const e=buscarEje(m[1]); if(!e) return responder(`No encontré el eje “${esc(m[1])}”.`);
+    if(D.config.ejes.length<=3) return responder('Necesitas al menos 3 ejes para la figura.');
+    return responder(`¿Seguro que quito el eje <b>${esc(e.nombre)}</b>? Sus gastos quedan guardados, pero ya no aparecen en la figura.`,[['Sí, quitarlo',()=>{ D.config.ejes=D.config.ejes.filter(x=>x.id!==e.id); pactar(`Quité el eje ${e.nombre}.`); guardar(); render(); responder('Listo, lo quité.'); }],['No',()=>responder('Listo, lo dejo.')]]);
+  }
+  if((m=n.match(/cuanto\s+(?:me\s+)?(?:queda|quedan|llevo|he gastado|va|van|gaste)\s+(?:en\s+|de\s+)?(.+)$/))){
+    const e=buscarEje(m[1]); if(!e) return resumenMes();
+    const mm=mesDe(hoyISO()), g=gastoEje(mm,e.id), p=presupuesto(mm,e.id);
+    return responder(`En ${esc(e.nombre)} llevas ${fmt(g)} de ${fmt(p)} pactados. ${g>p?`Te pasaste por ${fmt(g-p)}.`:`Te quedan ${fmt(p-g)}.`}`);
+  }
+  if((m=n.match(/^(?:abona|abonar|abone|abono|abonele|abonale)\s+(.+?)\s+(?:a|al|a la)\s+(.+)$/))){
+    const {monto}=extraerMonto(m[1]);
+    const meta=D.metas.find(x=>norm(x.nombre).split(' ').some(w=>w.length>1&&norm(m[2]).split(' ').includes(w)));
+    if(monto&&meta){
+      meta.abonos.push({fecha:hoyISO(),monto}); meta.saldo=Math.max(0,meta.saldo-monto);
+      D.movs.push({id:uid(),fecha:hoyISO(),tipo:'gasto',monto,eje:'deudas',nota:'Abono '+meta.nombre,imprevisto:false});
+      if(meta.saldo===0) pactar(`¡Cumplí la meta “${meta.nombre}”!`);
+      guardar(); render();
+      return responder(meta.saldo===0?`¡Meta cumplida! “${esc(meta.nombre)}” quedó en cero.`:`Abono de ${fmt(monto)} a “${esc(meta.nombre)}”. Saldo: ${fmt(meta.saldo)}.${meta.elegida?` Tu pacto es ${fmt(meta.elegida.cuota)} al mes.`:''}`);
+    }
+  }
+  const esConsulta=/^(me da|me alcanza|alcanza|puedo|podria|deberia|me sirve)\b/.test(n);
+  const r=interpretar(texto);
+  if(esConsulta){
+    if(!r.monto) return responder('¿De cuánto sería? Dime algo como “¿me da para un concierto de 150 mil?”.');
+    let nota=r.nota.replace(/^(?:me\s+)?(?:da|alcanza|sirve)\s+(?:para\s+)?/i,'').replace(/^(?:puedo|podria|deberia)\s+(?:gastar\s+)?(?:para\s+)?/i,'').replace(/^para\s+/i,'').trim(); nota=nota?nota.charAt(0).toUpperCase()+nota.slice(1):'';
+    if(r.eje) return consultaGasto(r.monto, r.eje, nota);
+    return preguntarEje({nota}, id=>{ aprender(nota,id); consultaGasto(r.monto,id,nota); });
+  }
+  if(!r.monto){
+    return responder('No entendí el valor. Prueba con “peaje 12.500” o escribe “ayuda” para ver lo que sé hacer.');
+  }
+  if(r.tipo==='ingreso'||r.eje){
+    return responder(registrar({fecha:hoyISO(),tipo:r.tipo,monto:r.monto,eje:r.eje,nota:r.nota,imprevisto:r.imprevisto},false)+(r.montoAprendido?' (Usé el mismo valor de la última vez.)':''));
+  }
+  if(auto) decir('No supe a qué eje va. Te pregunto en la app.');
+  preguntarEje(r, id=>{
+    const ap=aprender(r.nota,id);
+    responder(registrar({fecha:hoyISO(),tipo:'gasto',monto:r.monto,eje:id,nota:r.nota,imprevisto:r.imprevisto},false)+ap);
+  });
+}
+$('btnRapido').onclick=()=>{ const t=$('txtRapido').value; $('txtRapido').value=''; porVoz=false; procesar(t,false); };
 $('txtRapido').onkeydown=e=>{ if(e.key==='Enter') $('btnRapido').click(); };
+
+/* ---------- anotar con detalle ---------- */
 function filaEje(){ $('filaEje').style.display=$('fTipo').value==='ingreso'?'none':''; }
 $('fTipo').onchange=filaEje;
 $('fMonto').oninput=()=>{ const n=numDe($('fMonto').value); $('fMonto').value=n?n.toLocaleString('es-CO'):''; };
@@ -660,18 +774,33 @@ $('btnGuardar').onclick=()=>{
 
 /* ---------- voz ---------- */
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+const enPantallaInicio = window.navigator.standalone===true || matchMedia('(display-mode: standalone)').matches;
 let rec=null;
+function modoTeclado(motivo){
+  try{ localStorage.setItem('balance_mic','teclado'); }catch(e){}
+  $('micAyuda').innerHTML=(motivo?esc(motivo)+' ':'')+'Toca el campo de texto y usa el <b>🎤 del teclado</b> para dictar; luego toca Enviar.';
+  $('txtRapido').focus();
+}
+function micPreferido(){ try{ return localStorage.getItem('balance_mic'); }catch(e){ return null; } }
 $('btnMic').onclick=()=>{
-  if(!SR){ toast('Tu navegador no deja dictar aquí. Usa el micrófono del teclado en el campo de texto.'); $('txtRapido').focus(); return; }
+  if(!SR || enPantallaInicio || micPreferido()==='teclado'){ modoTeclado(''); return; }
   if(rec){ rec.stop(); return; }
-  rec=new SR(); rec.lang='es-CO'; rec.interimResults=false; rec.maxAlternatives=1;
-  $('btnMic').classList.add('on'); $('btnMic').textContent='🎙️ Escuchando…';
-  rec.onresult=e=>{ const t=e.results[0][0].transcript; $('txtRapido').value=t; anotarDesdeTexto(t,true); };
-  rec.onerror=()=>toast('No pude escuchar. Intenta de nuevo.');
-  rec.onend=()=>{ rec=null; $('btnMic').classList.remove('on'); $('btnMic').textContent='🎙️ Dictar gasto'; };
-  rec.start();
+  try{ rec=new SR(); }catch(e){ modoTeclado('Este navegador no deja dictar dentro de la página.'); return; }
+  rec.lang='es-CO'; rec.interimResults=false; rec.maxAlternatives=1; rec.continuous=false;
+  $('btnMic').classList.add('on'); $('btnMic').textContent='🎙️ Te escucho…'; $('micAyuda').textContent='';
+  rec.onresult=e=>{ const t=e.results[0][0].transcript; porVoz=true; procesar(t,false); };
+  rec.onerror=e=>{
+    const c=e.error;
+    if(c==='not-allowed'||c==='service-not-allowed') modoTeclado('El celular no le dio permiso de micrófono a la página.');
+    else if(c==='no-speech') $('micAyuda').textContent='No te escuché. Toca el botón y habla de una vez.';
+    else if(c==='network') modoTeclado('El dictado de la página necesita internet.');
+    else if(c==='audio-capture') modoTeclado('No encontré el micrófono.');
+    else if(c!=='aborted') modoTeclado('No pude usar el dictado de la página.');
+  };
+  rec.onend=()=>{ rec=null; $('btnMic').classList.remove('on'); $('btnMic').textContent='🎙️ Hablar'; };
+  try{ rec.start(); }catch(e){ rec=null; modoTeclado('No pude iniciar el dictado.'); }
 };
-function decir(t){ try{ if('speechSynthesis' in window){ const u=new SpeechSynthesisUtterance(t); u.lang='es-CO'; speechSynthesis.speak(u);} }catch(e){} }
+function decir(t){ try{ if('speechSynthesis' in window){ speechSynthesis.cancel(); const u=new SpeechSynthesisUtterance(t.replace(/\$/g,'')); u.lang='es-CO'; speechSynthesis.speak(u);} }catch(e){} }
 
 /* ---------- navegación, modal, toast ---------- */
 function ir(v){
@@ -701,11 +830,12 @@ $('mSaldo').oninput=()=>{ const n=numDe($('mSaldo').value); $('mSaldo').value=n?
 /* ---------- arranque ---------- */
 $('fFecha').value=hoyISO();
 render();
+burbuja('app','Hola. Dime qué pagaste o pregúntame algo. Escribe “ayuda” para ver todo lo que sé hacer.');
 const q=new URLSearchParams(location.search);
 if(q.get('anotar')){
   const texto=q.get('anotar'), auto=q.get('auto')==='1';
   history.replaceState(null,'',location.pathname);
-  setTimeout(()=>anotarDesdeTexto(texto,auto),300);
+  setTimeout(()=>{ ir('anotar'); porVoz=auto; procesar(texto,auto); },300);
 }
 })();
 </script>
