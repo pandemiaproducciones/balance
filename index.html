@@ -103,6 +103,7 @@ nav button.act{color:var(--accent);font-weight:600}
   <!-- INICIO -->
   <section class="vista act" id="v-inicio">
     <div id="avisos"></div>
+    <div id="sueldoBox"></div>
     <div id="porConfirmar"></div>
     <div class="grid2" style="margin-bottom:12px">
       <div class="stat"><div class="l">Ingresos del mes</div><div class="v" id="sIng"></div></div>
@@ -185,6 +186,9 @@ nav button.act{color:var(--accent);font-weight:600}
   <section class="vista" id="v-ajustes">
     <div class="card">
       <h2>Ingresos y colchón</h2>
+      <p class="small" style="margin:0 0 6px">Tu mes empieza cuando llega el sueldo: si te pagan a final de mes, lo que gastes desde ese día cuenta para el mes siguiente. Si tu banco te avisa la nómina por SMS, se detecta solo.</p>
+      <div id="ciclosInfo" class="small"></div>
+      <div class="fila" style="margin-top:6px"><input type="date" id="cicloFecha" aria-label="Fecha en que llegó el sueldo"><button class="btn" id="btnCiclo" style="flex:0 0 auto">Marcar llegada del sueldo</button></div>
       <label for="cIng">Ingreso neto mensual fijo</label>
       <input id="cIng" inputmode="numeric">
       <label for="cCol">Colchón de imprevistos (% del ingreso, no es un eje)</label>
@@ -237,7 +241,19 @@ const fmt = n => (Math.round(n||0)<0?'-':'') + '$' + Math.abs(Math.round(n||0)).
 const pct = n => (Math.round((n||0)*10)/10).toLocaleString('es-CO') + '%';
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,7);
 const hoyISO = () => { const d=new Date(); d.setMinutes(d.getMinutes()-d.getTimezoneOffset()); return d.toISOString().slice(0,10); };
-const mesDe = f => f.slice(0,7);
+const mesCal = f => String(f).slice(0,7);
+function etiquetaCiclo(c){ return Number(c.slice(8,10))>=15 ? sumarMes(mesCal(c),1) : mesCal(c); }
+function inicioCiclo(f){ const cs=(typeof D!=='undefined'&&D&&D.ciclos)||[]; let ini=null; for(const c of cs) if(c<=f&&(!ini||c>ini)) ini=c; return ini; }
+function mesDe(f){ f=String(f).slice(0,10); const ini=inicioCiclo(f); return ini?etiquetaCiclo(ini):mesCal(f); }
+function iniciarCiclo(fecha){
+  D.ciclos=D.ciclos||[];
+  const f=fecha.slice(0,10);
+  if(D.ciclos.some(c=>Math.abs(new Date(c)-new Date(f))<12*86400000)) return false;
+  D.ciclos.push(f); D.ciclos.sort();
+  pactar(`Llegó el sueldo el ${f}: empieza el mes de ${nombreMes(etiquetaCiclo(f))}.`);
+  mesVista=mesDe(hoyISO());
+  return true;
+}
 const sumarMes = (m, k) => { const [a,b]=m.split('-').map(Number); const d=new Date(a,b-1+k,1); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'); };
 const MESES=['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
 const nombreMes = m => { const [a,b]=m.split('-').map(Number); return MESES[b-1]+' '+a; };
@@ -338,7 +354,8 @@ async function bajar(){
 async function procesarBandeja(items){
   const avisosAuto=items.filter(it=>/^\s*(SMS|WALLET|EXTRACTO)\s*:/i.test(it.texto));
   const dictados=items.filter(it=>!/^\s*(SMS|WALLET|EXTRACTO)\s*:/i.test(it.texto));
-  let nuevos=0; for(const it of avisosAuto) if(agregarPendiente(it)) nuevos++;
+  let nuevos=0; sueldoDetectado=null; for(const it of avisosAuto) if(agregarPendiente(it)) nuevos++;
+  if(sueldoDetectado) toast(`Llegó tu sueldo: empieza el mes de ${nombreMes(etiquetaCiclo(sueldoDetectado))}`);
   if(avisosAuto.length){ guardar(); render(); if(nuevos) toast(`${nuevos} ${nuevos===1?'compra':'compras'} por confirmar`); }
   if(dictados.length){
     ir('anotar');
@@ -629,6 +646,7 @@ function revisarDespuesDeGasto(mov){
   return pres>0?`Te quedan ${fmt(pres-gastado)} en ${e.nombre}.`:'';
 }
 
+let sueldoDetectado=null;
 /* ---------- compras por confirmar (Wallet y SMS) ---------- */
 const normCom = c => norm(c).replace(/\b(sas|s a s|ltda|sa|s a|co|col|colombia)\b/g,' ').replace(/[^a-z0-9ñ ]/g,' ').replace(/\s+/g,' ').trim();
 function parsearAviso(texto, fechaBandeja){
@@ -657,6 +675,7 @@ const minutos = (f,h) => { const [a,b]=(h||'00:00').split(':').map(Number); retu
 function agregarPendiente(it){
   const a=parsearAviso(it.texto, it.fecha);
   if(!a.monto) return false;
+  if(a.origen==='sms' && /n[oó]mina/i.test(a.texto)){ if(iniciarCiclo(a.fecha)) sueldoDetectado=a.fecha; return false; }
   if(/bolsillo a cuenta|cuenta a bolsillo/i.test(a.tipo)) return false;
   if(esIgnorado(a)) return false;
   const t=minutos(a.fecha,a.hora);
@@ -683,6 +702,15 @@ function sugerirEje(a){
   if(k && D.config.comercios[k]) return D.config.comercios[k];
   if(!a.comercio||/^app\b/i.test(a.comercio.trim())) return '';
   return detectarEje(a.comercio.replace(/^pse\s+/i,'')) || '';
+}
+function renderSueldo(){
+  const box=$('sueldoBox'); if(!box) return;
+  const hoy=hoyISO(), dia=Number(hoy.slice(8,10)), ini=inicioCiclo(hoy);
+  const reciente=ini && (new Date(hoy)-new Date(ini))<20*86400000;
+  box.innerHTML = (dia>=20 && !reciente && D.config.ingresoMensual) ? `<div class="aviso ok">¿Ya te llegó el sueldo? Si sí, desde hoy todo cuenta para ${nombreMes(sumarMes(mesCal(hoy),1))}.<div class="acciones"><button class="btn peq" id="sueldoSi">Sí, ya llegó</button></div></div>` : '';
+  const b=$('sueldoSi'); if(b) b.onclick=()=>{ iniciarCiclo(hoy); guardar(); render(); toast(`Empieza el mes de ${nombreMes(etiquetaCiclo(hoy))}`); };
+  const info=$('ciclosInfo');
+  if(info){ const cs=(D.ciclos||[]).slice(-3).reverse(); info.innerHTML=cs.length?'Últimas llegadas del sueldo: '+cs.map(c=>`${c.slice(8,10)}/${c.slice(5,7)} → ${nombreMes(etiquetaCiclo(c))}`).join(' · '):'Aún no hay llegadas del sueldo registradas: por ahora se usan meses de calendario.'; }
 }
 function renderPendientes(){
   const box=$('porConfirmar'); if(!box) return;
@@ -894,7 +922,7 @@ function renderMetas(){
 /* ---------- render principal ---------- */
 let chart=null;
 function render(){
-  D.pendientes=D.pendientes||[];D.config.comercios=D.config.comercios||{};D.config.ignorar=D.config.ignorar||[];
+  D.pendientes=D.pendientes||[];D.config.comercios=D.config.comercios||{};D.config.ignorar=D.config.ignorar||[];D.ciclos=D.ciclos||[];
   $('mesTxt').textContent=nombreMes(mesVista);
   const m=mesVista, ing=ingresosMes(m), gas=gastoTotal(m);
   $('sIng').textContent=fmt(ing); $('sGas').textContent=fmt(gas);
@@ -935,6 +963,7 @@ function render(){
     if(confirm('¿Borrar este movimiento?')){ D.movs=D.movs.filter(x=>x.id!==b.dataset.borrar); guardar(); render(); }
   });
 
+  renderSueldo();
   renderPendientes();
   renderMetas();
   renderConf();
@@ -985,6 +1014,7 @@ function sumaIdeal(){
   $('sumaIdeal').innerHTML=`Ejes + colchón suman <b>${pct(s)}</b> de tus ingresos.${s>100?' <span style="color:var(--bad)">Te pasas del 100%: el plan no cuadra.</span>':s<100?` Te queda ${pct(100-s)} libre.`:''}`;
 }
 $('cCol').oninput=()=>sumaIdeal();
+$('btnCiclo').onclick=()=>{ const f=$('cicloFecha').value; if(!f){ toast('Escoge la fecha en que llegó el sueldo'); return; } if(!iniciarCiclo(f)){ toast('Ya hay una llegada del sueldo registrada cerca de esa fecha'); return; } guardar(); render(); toast(`Listo: desde el ${f.slice(8,10)}/${f.slice(5,7)} cuenta para ${nombreMes(etiquetaCiclo(f))}`); };
 $('btnAddEje').onclick=()=>{ confBorrador.ejes.push({id:'eje'+uid(),nombre:'Nuevo eje',color:'#888780',ideal:0,palabras:''}); pintarEjesConf(); };
 $('btnGuardarConf').onclick=()=>{
   const antes=D.config;
