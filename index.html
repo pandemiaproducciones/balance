@@ -815,7 +815,7 @@ function avisos(m){
 /* ---------- metas ---------- */
 const tasaMV = ea => Math.pow(1+ea/100,1/12)-1;
 function cuotaPara(saldo, ea, n){ const r=tasaMV(ea); return r===0?saldo/n:saldo*r/(1-Math.pow(1+r,-n)); }
-function mesesPara(saldo, ea, cuota){ const r=tasaMV(ea); if(cuota<=saldo*r) return Infinity; return Math.ceil(-Math.log(1-r*saldo/cuota)/Math.log(1+r)); }
+function mesesPara(saldo, ea, cuota){ const r=tasaMV(ea); if(cuota<=saldo*r) return Infinity; return Math.ceil(-Math.log(1-r*saldo/cuota)/Math.log(1+r)-0.01); }
 function escenario(saldo,ea,n){ const c=cuotaPara(saldo,ea,n); return {meses:n,cuota:Math.round(c),interes:Math.round(c*n-saldo)}; }
 
 function renderMetas(){
