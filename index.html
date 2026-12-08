@@ -842,7 +842,8 @@ function renderMetas(){
         html+=`<p class="small">A ${fmt(meta.elegida.cuota)} al mes terminas en ${isFinite(n)?n+' meses ('+nombreMes(sumarMes(mesDe(hoyISO()),n))+')':'nunca: la cuota no alcanza a cubrir los intereses'}.</p>`;
       }
       html+=`<div class="fila" style="margin-top:10px"><input id="ab-${meta.id}" inputmode="numeric" placeholder="Valor del abono"><button class="btn pri" data-abonar="${meta.id}" style="flex:0 0 auto">Abonar</button></div>
-        <div class="fila" style="margin-top:8px"><input id="sa-${meta.id}" inputmode="numeric" placeholder="Saldo real según el banco"><button class="btn" data-saldo="${meta.id}" style="flex:0 0 auto">Actualizar</button></div>`;
+        <div class="fila" style="margin-top:8px"><input id="sa-${meta.id}" inputmode="numeric" placeholder="Saldo real según el banco"><button class="btn" data-saldo="${meta.id}" style="flex:0 0 auto">Actualizar</button></div>
+        <div class="fila" style="margin-top:8px"><input id="ta-${meta.id}" inputmode="decimal" placeholder="Tasa E.A. % (ej. 28,82)"><button class="btn" data-tasa="${meta.id}" style="flex:0 0 auto">Cambiar tasa</button></div>`;
     }
     html+=`<button class="btn peq danger" data-borrarmeta="${meta.id}" style="margin-top:12px">Eliminar meta</button></div>`;
     box.insertAdjacentHTML('beforeend',html);
@@ -876,6 +877,12 @@ function renderMetas(){
     const meta=D.metas.find(x=>x.id===b.dataset.saldo), v=numDe($('sa-'+meta.id).value);
     if(!v&&$('sa-'+meta.id).value.trim()!=='0'){ toast('Escribe el saldo'); return; }
     meta.saldo=v; guardar(); toast('Saldo actualizado'); render();
+  });
+  box.querySelectorAll('[data-tasa]').forEach(b=>b.onclick=()=>{
+    const meta=D.metas.find(x=>x.id===b.dataset.tasa), v=Number(($('ta-'+meta.id).value||'').replace(',','.'));
+    if(!(v>=0&&v<100)){ toast('Escribe la tasa efectiva anual, por ejemplo 28,82'); return; }
+    meta.tasaEA=v; if(meta.elegida){ const e=escenario(meta.saldo,v,meta.elegida.meses); meta.elegida.cuota=e.cuota; }
+    guardar(); toast('Tasa actualizada'); render();
   });
   box.querySelectorAll('[data-borrarmeta]').forEach(b=>b.onclick=()=>{
     if(confirm('¿Eliminar esta meta?')){ D.metas=D.metas.filter(x=>x.id!==b.dataset.borrarmeta); guardar(); render(); }
