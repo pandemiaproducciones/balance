@@ -630,9 +630,12 @@ function agregarPendiente(it){
   if(esIgnorado(a)) return false;
   const t=minutos(a.fecha,a.hora);
   if(a.origen==='extracto'){
-    const mismo=x=>x.monto===a.monto && x.fecha===a.fecha;
-    const mov=D.movs.find(x=>x.tipo==='gasto'&&mismo(x)), pen=D.pendientes.find(mismo);
-    const dup=mov?`ya anotado como “${mov.nota||'gasto'}”`:(pen?`ya está por confirmar como “${pen.comercio||pen.tipo}”`:'');
+    const dias=f=>Math.abs((new Date(f+'T00:00:00')-new Date(a.fecha+'T00:00:00'))/86400000);
+    const cerca=x=>x.monto===a.monto && x.fecha && dias(x.fecha)<=45;
+    const porCercania=(x,y)=>dias(x.fecha)-dias(y.fecha);
+    const mov=D.movs.filter(x=>x.tipo==='gasto'&&cerca(x)).sort(porCercania)[0], pen=D.pendientes.filter(cerca).sort(porCercania)[0];
+    const fCorta=f=>f.slice(8,10)+'/'+f.slice(5,7);
+    const dup=mov?`ya anotaste “${mov.nota||'gasto'}” por el mismo valor el ${fCorta(mov.fecha)}`:(pen?`ya está por confirmar “${pen.comercio||pen.tipo}” por el mismo valor (${fCorta(pen.fecha)})`:'');
     D.pendientes.push({id:uid(), monto:a.monto, comercio:a.comercio, tipo:a.tipo, fecha:a.fecha, hora:a.hora, origenes:['extracto'], textos:[a.texto], ejeSug:sugerirEje(a), dup});
     return true;
   }
@@ -661,7 +664,7 @@ function renderPendientes(){
       <div>${esc(p.comercio||'Sin comercio')}</div>
       <div class="small">${esc(p.tipo)}</div>
       <div style="margin-top:4px">${p.origenes.map(o=>`<span class="chip">${o==='wallet'?'Wallet':(o==='extracto'?'Extracto':'SMS')}</span>`).join('')}</div>
-      ${p.dup?`<div class="small" style="color:var(--bad);margin-top:6px">⚠️ Posible duplicado: ${esc(p.dup)}, mismo valor y mismo día. ¿Es el mismo gasto o son dos?</div>
+      ${p.dup?`<div class="small" style="color:var(--bad);margin-top:6px">⚠️ Posible duplicado: ${esc(p.dup)}. ¿Es el mismo gasto o son dos?</div>
         <div style="display:flex;gap:6px;margin-top:6px"><button class="btn peq danger" data-mismo>Es el mismo: descartar</button><button class="btn peq" data-otro>Son dos gastos</button></div>`:''}
       <div class="fila"><select data-eje aria-label="Eje">${D.config.ejes.map(e=>`<option value="${e.id}" ${e.id===p.ejeSug?'selected':''}>${esc(e.nombre)}</option>`).join('')}${p.ejeSug?'':'<option value="" selected>¿A qué eje va?</option>'}</select>
         <button class="btn pri peq" data-ok style="flex:0 0 auto">✓ Confirmar</button></div>
