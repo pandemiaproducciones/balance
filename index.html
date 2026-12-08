@@ -335,8 +335,8 @@ async function bajar(){
   if(r.bandeja&&r.bandeja.length) procesarBandeja(r.bandeja);
 }
 async function procesarBandeja(items){
-  const avisosAuto=items.filter(it=>/^\s*(SMS|WALLET)\s*:/i.test(it.texto));
-  const dictados=items.filter(it=>!/^\s*(SMS|WALLET)\s*:/i.test(it.texto));
+  const avisosAuto=items.filter(it=>/^\s*(SMS|WALLET|EXTRACTO)\s*:/i.test(it.texto));
+  const dictados=items.filter(it=>!/^\s*(SMS|WALLET|EXTRACTO)\s*:/i.test(it.texto));
   let nuevos=0; for(const it of avisosAuto) if(agregarPendiente(it)) nuevos++;
   if(avisosAuto.length){ guardar(); render(); if(nuevos) toast(`${nuevos} ${nuevos===1?'compra':'compras'} por confirmar`); }
   if(dictados.length){
@@ -601,10 +601,14 @@ function revisarDespuesDeGasto(mov){
 /* ---------- compras por confirmar (Wallet y SMS) ---------- */
 const normCom = c => norm(c).replace(/\b(sas|s a s|ltda|sa|s a|co|col|colombia)\b/g,' ').replace(/[^a-z0-9ñ ]/g,' ').replace(/\s+/g,' ').trim();
 function parsearAviso(texto, fechaBandeja){
-  const t=String(texto||''), origen=/^\s*WALLET/i.test(t)?'wallet':'sms';
-  const cuerpo=t.replace(/^\s*(SMS|WALLET)\s*:\s*/i,'').trim();
+  const t=String(texto||''), origen=/^\s*WALLET/i.test(t)?'wallet':(/^\s*EXTRACTO/i.test(t)?'extracto':'sms');
+  const cuerpo=t.replace(/^\s*(SMS|WALLET|EXTRACTO)\s*:\s*/i,'').trim();
   let monto=0, comercio='', tipo='', hora='';
   const dia=(fechaBandeja||hoyISO()).slice(0,10), horaB=(fechaBandeja||'').slice(11,16);
+  if(origen==='extracto'){
+    const p=cuerpo.split('|');
+    return {origen, monto:numDe(String(p[1]||'').split(/[.,]\d{1,2}$/)[0]), comercio:(p[2]||'').trim(), tipo:(p[3]||'Movimiento del extracto').trim(), fecha:(p[0]||dia).trim().slice(0,10), hora:(p[4]||'').trim(), texto:cuerpo};
+  }
   if(origen==='wallet'){
     const p=cuerpo.split('|');
     monto=numDe(String(p[0]).split(/[.,]\d{1,2}$/)[0]); comercio=(p[1]||'').trim(); tipo='Pago con Wallet'+(p[2]?' · '+p[2].trim():'');
@@ -625,9 +629,16 @@ function agregarPendiente(it){
   if(/bolsillo a cuenta|cuenta a bolsillo/i.test(a.tipo)) return false;
   if(esIgnorado(a)) return false;
   const t=minutos(a.fecha,a.hora);
-  const gemelo=D.pendientes.find(p=>p.monto===a.monto && Math.abs(minutos(p.fecha,p.hora)-t)<=15 && !p.origenes.includes(a.origen));
+  if(a.origen==='extracto'){
+    const mismo=x=>x.monto===a.monto && x.fecha===a.fecha;
+    if(D.movs.some(mismo)||D.pendientes.some(mismo)) return false;
+    D.pendientes.push({id:uid(), monto:a.monto, comercio:a.comercio, tipo:a.tipo, fecha:a.fecha, hora:a.hora, origenes:['extracto'], textos:[a.texto], ejeSug:sugerirEje(a)});
+    return true;
+  }
+  const cerca=(f,h)=>f===a.fecha&&(!h||!a.hora)||Math.abs(minutos(f,h)-t)<=15;
+  const gemelo=D.pendientes.find(p=>p.monto===a.monto && cerca(p.fecha,p.hora) && !p.origenes.includes(a.origen));
   if(gemelo){ gemelo.origenes.push(a.origen); gemelo.textos.push(a.texto); gemelo.avisos=(gemelo.avisos||1)+1; if(!gemelo.comercio||a.origen==='sms') gemelo.comercio=a.comercio||gemelo.comercio; return false; }
-  const yaMov=D.movs.find(m=>m.monto===a.monto && m.fecha===a.fecha && m.origen && Math.abs(minutos(m.fecha,m.hora||'00:00')-t)<=15);
+  const yaMov=D.movs.find(m=>m.monto===a.monto && m.origen && cerca(m.fecha,m.hora));
   if(yaMov) return false;
   D.pendientes.push({id:uid(), monto:a.monto, comercio:a.comercio, tipo:a.tipo, fecha:a.fecha, hora:a.hora, origenes:[a.origen], textos:[a.texto], ejeSug:sugerirEje(a)});
   return true;
@@ -648,7 +659,7 @@ function renderPendientes(){
       <div style="display:flex;justify-content:space-between;gap:8px"><b>${fmt(p.monto)}</b><span class="small">${p.fecha.slice(8,10)}/${p.fecha.slice(5,7)} ${esc(p.hora||'')}</span></div>
       <div>${esc(p.comercio||'Sin comercio')}</div>
       <div class="small">${esc(p.tipo)}</div>
-      <div style="margin-top:4px">${p.origenes.map(o=>`<span class="chip">${o==='wallet'?'Wallet':'SMS'}</span>`).join('')}</div>
+      <div style="margin-top:4px">${p.origenes.map(o=>`<span class="chip">${o==='wallet'?'Wallet':(o==='extracto'?'Extracto':'SMS')}</span>`).join('')}</div>
       <div class="fila"><select data-eje aria-label="Eje">${D.config.ejes.map(e=>`<option value="${e.id}" ${e.id===p.ejeSug?'selected':''}>${esc(e.nombre)}</option>`).join('')}${p.ejeSug?'':'<option value="" selected>¿A qué eje va?</option>'}</select>
         <button class="btn pri peq" data-ok style="flex:0 0 auto">✓ Confirmar</button></div>
       <div class="acciones" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">
