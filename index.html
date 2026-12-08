@@ -747,11 +747,10 @@ function renderPendientes(){
     };
     el.querySelectorAll('[data-meta]').forEach(b=>b.onclick=()=>{
       const meta=D.metas.find(m=>m.id===b.dataset.meta);
-      meta.abonos.push({fecha:p.fecha,monto:p.monto}); meta.saldo=Math.max(0,meta.saldo-p.monto);
-      quitar();
-      D.movs.push({id:uid(),fecha:p.fecha,hora:p.hora,tipo:'gasto',monto:p.monto,eje:'deudas',nota:'Abono '+meta.nombre,imprevisto:false,origen:p.origenes.join('+')});
-      if(meta.saldo===0) pactar(`¡Cumplí la meta “${meta.nombre}”!`);
-      guardar(); render(); toast(`Abono de ${fmt(p.monto)} a ${meta.nombre}`);
+      abrirModal(`<h3>Pago de ${fmt(p.monto)} a ${esc(meta.nombre)}</h3><p class="small">¿Fue el pago mínimo o un abono extra?</p>
+        <button class="btn full" id="pgMin">Pago mínimo</button><button class="btn pri full" id="pgExt">Abono extra</button><button class="btn full" id="pgNo">Cancelar</button>`);
+      const hacer=t=>{ quitar(); registrarPago(meta,p.monto,t,p.fecha); const mv=D.movs[D.movs.length-1]; mv.hora=p.hora; mv.origen=p.origenes.join('+'); guardar(); cerrarModal(); render(); toast(`${t==='minimo'?'Pago mínimo':'Abono extra'} de ${fmt(p.monto)} a ${meta.nombre}`); };
+      $('pgMin').onclick=()=>hacer('minimo'); $('pgExt').onclick=()=>hacer('extra'); $('pgNo').onclick=cerrarModal;
     });
     const mismoB=el.querySelector('[data-mismo]'); if(mismoB) mismoB.onclick=()=>{ quitar(); guardar(); render(); toast('Descartado: era el mismo gasto'); };
     const otroB=el.querySelector('[data-otro]'); if(otroB) otroB.onclick=()=>{ p.dup=''; guardar(); render(); };
@@ -834,11 +833,8 @@ function avisos(m){
     }
   }
   for(const meta of D.metas){
-    if(!meta.elegida||meta.saldo<=0) continue;
-    const abonadoMes=meta.abonos.filter(a=>mesDe(a.fecha)===ant).reduce((s,a)=>s+a.monto,0);
-    if(mesDe(meta.creada)<ant && abonadoMes<meta.elegida.cuota*0.95){
-      out.push({c:'warn',t:`En ${nombreMes(ant)} abonaste ${fmt(abonadoMes)} de ${fmt(meta.elegida.cuota)} pactados a “${esc(meta.nombre)}”. Puedes compensarlo este mes o correr la fecha.`,ac:[['Ver la meta','metas']]});
-    }
+    if(meta.decision) out.push({c:'warn',t:`En ${nombreMes(meta.decision.mes)} le pagaste ${fmt(meta.decision.pagado)} a “${esc(meta.nombre)}” de ${fmt(meta.elegida.cuota)} pactados. Escoge cómo seguir.`,ac:[['Ver la meta','metas']]});
+    else if(meta.pausaTerminada) out.push({c:'ok',t:`Terminó la pausa de “${esc(meta.nombre)}”. Escoge con qué camino retomas.`,ac:[['Ver la meta','metas']]});
   }
   void ant2; void pAnt;
   return out;
@@ -847,73 +843,160 @@ function avisos(m){
 /* ---------- metas ---------- */
 const tasaMV = ea => Math.pow(1+ea/100,1/12)-1;
 function cuotaPara(saldo, ea, n){ const r=tasaMV(ea); return r===0?saldo/n:saldo*r/(1-Math.pow(1+r,-n)); }
-function mesesPara(saldo, ea, cuota){ const r=tasaMV(ea); if(cuota<=saldo*r) return Infinity; return Math.ceil(-Math.log(1-r*saldo/cuota)/Math.log(1+r)-0.01); }
+function mesesPara(saldo, ea, cuota){ const r=tasaMV(ea); if(cuota<=saldo*r) return Infinity; if(r===0) return Math.ceil(saldo/cuota); return Math.ceil(-Math.log(1-r*saldo/cuota)/Math.log(1+r)-0.01); }
+function interesSim(saldo,ea,cuota){ const r=tasaMV(ea); let t=0,k=0; while(saldo>0.5&&k<600){ const i=saldo*r; t+=i; saldo=saldo+i-cuota; k++; } return Math.round(t); }
 function escenario(saldo,ea,n){ const c=cuotaPara(saldo,ea,n); return {meses:n,cuota:Math.round(c),interes:Math.round(c*n-saldo)}; }
+const mesesEntre = (a,b) => { const [ya,ma]=a.split('-').map(Number), [yb,mb]=b.split('-').map(Number); return (yb-ya)*12+(mb-ma); };
+const pagadoMes = (meta,m) => meta.abonos.filter(a=>mesDe(a.fecha)===m).reduce((s,a)=>s+a.monto,0);
+const pagadoTipo = (meta,m,t) => meta.abonos.filter(a=>mesDe(a.fecha)===m&&a.tipo===t).reduce((s,a)=>s+a.monto,0);
+function pausadaEn(meta,m){ return (meta.pausas||[]).some(p=>m>=p.desde&&(!p.hasta||m<=p.hasta)); }
+function actualizarMetas(){
+  const hoy=hoyISO(), P=mesDe(hoy), Q=sumarMes(P,-1);
+  let cambio=false;
+  for(const meta of D.metas){
+    meta.pausas=meta.pausas||[];
+    // intereses del banco: se suman al empezar cada mes de calendario
+    if(!meta.mesInteres){ meta.mesInteres=mesCal(meta.creada||hoy); cambio=true; }
+    while(meta.mesInteres<mesCal(hoy)){ if(meta.saldo>0) meta.saldo=Math.round(meta.saldo*(1+tasaMV(meta.tasaEA))); meta.mesInteres=sumarMes(meta.mesInteres,1); cambio=true; }
+    if(meta.elegida&&!meta.elegida.fin){ meta.elegida.fin=sumarMes(mesDe(meta.elegida.desde),meta.elegida.meses-1); cambio=true; }
+    // fin de una pausa con fecha
+    const activa=meta.pausas.find(x=>!x.cerrada);
+    if(activa&&activa.hasta&&P>activa.hasta){ activa.cerrada=true; meta.pausaTerminada=true; meta.revisado=P; cambio=true; }
+    // revisión del mes que terminó
+    if(meta.elegida&&meta.saldo>0&&!meta.decision&&!meta.pausaTerminada&&meta.revisado!==P){
+      if(mesDe(meta.elegida.desde)<=Q && !pausadaEn(meta,Q)){
+        const pagado=pagadoMes(meta,Q), c=meta.elegida.cuota;
+        if(pagado<c*0.95) meta.decision={mes:Q,pagado};
+        else if(pagado>c*1.05){ const n=mesesPara(meta.saldo,meta.tasaEA,c); if(isFinite(n)){ const finN=sumarMes(P,n-1); if(finN<meta.elegida.fin){ pactar(`Vas adelantado en “${meta.nombre}”: el último pago pasa a ${nombreMes(finN)}.`); meta.elegida.fin=finN; } } }
+      }
+      if(!meta.decision) meta.revisado=P;
+      cambio=true;
+    }
+  }
+  if(cambio) guardarLocal();
+}
+function registrarPago(meta, monto, tipo, fecha){
+  fecha=fecha||hoyISO();
+  meta.abonos.push({fecha,monto,tipo}); meta.saldo=Math.max(0,meta.saldo-monto);
+  const nombres={minimo:'Pago mínimo',extra:'Abono extra',pago:'Pago'};
+  D.movs.push({id:uid(),fecha,tipo:'gasto',monto,eje:'deudas',nota:(nombres[tipo]||'Pago')+' '+meta.nombre,imprevisto:false});
+  if(meta.saldo===0) pactar(`¡Cumplí la meta “${meta.nombre}”!`);
+}
 
 function renderMetas(){
+  actualizarMetas();
   const box=$('metasLista'); box.innerHTML='';
+  const P=mesDe(hoyISO());
   if(!D.metas.length){ box.innerHTML='<div class="card small">Aún no tienes metas. Crea una abajo.</div>'; }
   D.metas.forEach(meta=>{
-    const ops=meta.opciones.map(n=>escenario(meta.saldo,meta.tasaEA,n));
     const prog=meta.saldoInicial>0?Math.max(0,Math.min(1,1-meta.saldo/meta.saldoInicial)):0;
+    const interesMes=Math.round(meta.saldo*tasaMV(meta.tasaEA));
+    const pausa=(meta.pausas||[]).find(x=>!x.cerrada);
     let html=`<div class="card"><h2>${esc(meta.nombre)}</h2>
-      <div class="small">Saldo: <b style="color:var(--ink)">${fmt(meta.saldo)}</b> de ${fmt(meta.saldoInicial)} · Tasa ${String(meta.tasaEA).replace('.',',')}% E.A.</div>
+      <div class="small">Saldo: <b style="color:var(--ink)">${fmt(meta.saldo)}</b> de ${fmt(meta.saldoInicial)} · Tasa ${String(meta.tasaEA).replace('.',',')}% E.A. · intereses ~${fmt(interesMes)}/mes</div>
       <div class="barra" style="margin:8px 0 4px"><i style="width:${prog*100}%;background:var(--accent)"></i></div>
       <div class="small">${Math.round(prog*100)}% pagado</div>`;
     if(meta.saldo<=0){ html+=`<div class="aviso ok" style="margin-top:10px">¡Meta cumplida! Se liberó ${fmt(meta.elegida?meta.elegida.cuota:0)} al mes. Ve a Ajustes y decide a qué eje pasa esa plata.</div>`; }
     else{
-      html+=`<p class="small" style="margin:12px 0 0">Tus caminos con el saldo de hoy:</p>`;
-      ops.forEach((o,i)=>{
-        const el=meta.elegida&&meta.elegida.meses===o.meses;
-        html+=`<div class="escenario ${el?'elegido':''}"><b>${i===0?'Rápido':'Moderado'}: ${o.meses} meses</b><br>
-          <span class="small">${fmt(o.cuota)} al mes · intereses aprox. ${fmt(o.interes)}</span><br>
-          ${el?'<span class="small" style="color:var(--accent)">✓ Este es tu pacto</span>':`<button class="btn peq" data-elegir="${meta.id}" data-n="${o.meses}" style="margin-top:6px">Escoger este camino</button>`}</div>`;
-      });
-      if(meta.elegida){
-        const n=mesesPara(meta.saldo,meta.tasaEA,meta.elegida.cuota);
-        html+=`<p class="small">A ${fmt(meta.elegida.cuota)} al mes terminas en ${isFinite(n)?n+' meses ('+nombreMes(sumarMes(mesDe(hoyISO()),n))+')':'nunca: la cuota no alcanza a cubrir los intereses'}.</p>`;
+      // decisión pendiente por no pagar lo pactado
+      if(meta.decision){
+        const d=meta.decision, c=meta.elegida.cuota;
+        const restantes=Math.max(1,mesesEntre(P,meta.elegida.fin)+1);
+        const man=escenario(meta.saldo,meta.tasaEA,restantes);
+        const nCor=mesesPara(meta.saldo,meta.tasaEA,c), finCor=isFinite(nCor)?sumarMes(P,nCor-1):null;
+        const intCor=isFinite(nCor)?interesSim(meta.saldo,meta.tasaEA,c):null;
+        html+=`<div class="aviso warn" style="margin-top:10px"><b>En ${nombreMes(d.mes)} pagaste ${fmt(d.pagado)} de ${fmt(c)} pactados.</b> Te faltaron ${fmt(c-d.pagado)}. ¿Cómo seguimos?
+          <button class="opcion" data-mantener="${meta.id}">Mantener el último pago en ${nombreMes(meta.elegida.fin)}<small>Desde ahora pagarías ${fmt(man.cuota)} al mes · intereses aprox. ${fmt(interesSim(meta.saldo,meta.tasaEA,man.cuota))}</small></button>
+          <button class="opcion" data-correr="${meta.id}" ${finCor?'':'disabled'}>Seguir con ${fmt(c)} al mes<small>${finCor?`El último pago se corre a ${nombreMes(finCor)} · intereses aprox. ${fmt(intCor)}`:'Con esa cuota no alcanzas a cubrir los intereses'}</small></button></div>`;
       }
-      html+=`<div class="fila" style="margin-top:10px"><input id="ab-${meta.id}" inputmode="numeric" placeholder="Valor del abono"><button class="btn pri" data-abonar="${meta.id}" style="flex:0 0 auto">Abonar</button></div>
+      if(pausa){
+        html+=`<div class="aviso warn" style="margin-top:10px">⏸ <b>En pausa</b>${pausa.hasta?` hasta ${nombreMes(pausa.hasta)}`:' hasta que la reanudes'}. Ojo: la deuda sigue sumando unos ${fmt(interesMes)} de intereses cada mes, y el pago mínimo del banco sigue siendo obligatorio.
+          <div class="acciones"><button class="btn peq" data-reanudar="${meta.id}">Reanudar ahora</button></div></div>`;
+      }
+      if(meta.pausaTerminada) html+=`<div class="aviso ok" style="margin-top:10px">Terminó la pausa. Escoge abajo con qué camino retomas, calculado con el saldo de hoy.</div>`;
+      const ops=meta.opciones.map(n=>escenario(meta.saldo,meta.tasaEA,n));
+      const mostrarCaminos=!meta.elegida||meta.pausaTerminada;
+      const caminos=ops.map((o,i)=>{
+        const el=!meta.pausaTerminada&&meta.elegida&&meta.elegida.meses===o.meses&&mesDe(meta.elegida.desde)===P;
+        return `<div class="escenario ${el?'elegido':''}"><b>${i===0?'Rápido':'Moderado'}: ${o.meses} meses</b><br>
+          <span class="small">${fmt(o.cuota)} al mes · intereses aprox. ${fmt(o.interes)}</span><br>
+          ${el?'<span class="small" style="color:var(--accent)">✓ Este es tu pacto</span>':`<button class="btn peq" data-elegir="${meta.id}" data-n="${o.meses}" style="margin-top:6px">Escoger este camino</button>`}</div>`;}).join('');
+      if(meta.elegida&&!meta.pausaTerminada){
+        const c=meta.elegida.cuota, pag=pagadoMes(meta,P), min=pagadoTipo(meta,P,'minimo'), ext=pagadoTipo(meta,P,'extra')+pagadoTipo(meta,P,'pago')+meta.abonos.filter(a=>mesDe(a.fecha)===P&&!a.tipo).reduce((s,a)=>s+a.monto,0);
+        html+=`<div class="escenario elegido" style="margin-top:10px"><b>Tu pacto: ${fmt(c)} al mes</b><br><span class="small">Último pago en ${nombreMes(meta.elegida.fin)}</span>
+          <div class="small" style="margin-top:6px">En ${nombreMes(P)} llevas <b style="color:var(--ink)">${fmt(pag)}</b> de ${fmt(c)}${min||ext?` (mínimo ${fmt(min)} · extra ${fmt(ext)})`:''}.${pag<c?` Te faltan ${fmt(c-pag)}.`:' ¡Cumplido este mes!'}</div>
+          <div class="barra" style="margin-top:6px"><i style="width:${Math.min(100,pag/c*100)}%;background:var(--accent)"></i></div></div>
+          <details style="margin-top:8px"><summary class="small">Cambiar de camino</summary>${caminos}</details>`;
+      } else {
+        html+=`<p class="small" style="margin:12px 0 0">Tus caminos con el saldo de hoy:</p>${caminos}`;
+      }
+      if(!mostrarCaminos||meta.elegida){
+        html+=`<label for="ab-${meta.id}">Registrar un pago a esta deuda</label>
+          <input id="ab-${meta.id}" inputmode="numeric" placeholder="Valor pagado">
+          <div class="fila" style="margin-top:8px"><button class="btn" data-pago="minimo" data-meta="${meta.id}">Pago mínimo</button><button class="btn pri" data-pago="extra" data-meta="${meta.id}">Abono extra</button></div>`;
+      }
+      html+=`<details style="margin-top:10px"><summary class="small">Más opciones</summary>
         <div class="fila" style="margin-top:8px"><input id="sa-${meta.id}" inputmode="numeric" placeholder="Saldo real según el banco"><button class="btn" data-saldo="${meta.id}" style="flex:0 0 auto">Actualizar</button></div>
-        <div class="fila" style="margin-top:8px"><input id="ta-${meta.id}" inputmode="decimal" placeholder="Tasa E.A. % (ej. 28,82)"><button class="btn" data-tasa="${meta.id}" style="flex:0 0 auto">Cambiar tasa</button></div>`;
+        <div class="fila" style="margin-top:8px"><input id="ta-${meta.id}" inputmode="decimal" placeholder="Tasa E.A. % (ej. 28,82)"><button class="btn" data-tasa="${meta.id}" style="flex:0 0 auto">Cambiar tasa</button></div>
+        ${!pausa&&meta.elegida?`<div class="fila" style="margin-top:8px"><select id="pz-${meta.id}" aria-label="Tiempo de pausa"><option value="1">Pausar 1 mes</option><option value="2">Pausar 2 meses</option><option value="3">Pausar 3 meses</option><option value="0">Pausar hasta que la reanude</option></select><button class="btn" data-pausar="${meta.id}" style="flex:0 0 auto">Pausar meta</button></div>`:''}
+        <button class="btn peq danger" data-borrarmeta="${meta.id}" style="margin-top:10px">Eliminar meta</button></details>`;
     }
-    html+=`<button class="btn peq danger" data-borrarmeta="${meta.id}" style="margin-top:12px">Eliminar meta</button></div>`;
+    html+=`</div>`;
     box.insertAdjacentHTML('beforeend',html);
   });
+  const metaDe = b => D.metas.find(x=>x.id===(b.dataset.elegir||b.dataset.meta||b.dataset.saldo||b.dataset.tasa||b.dataset.borrarmeta||b.dataset.mantener||b.dataset.correr||b.dataset.pausar||b.dataset.reanudar));
   box.querySelectorAll('[data-elegir]').forEach(b=>b.onclick=()=>{
-    const meta=D.metas.find(x=>x.id===b.dataset.elegir), n=Number(b.dataset.n);
-    const nuevo=escenario(meta.saldo,meta.tasaEA,n);
-    if(meta.elegida){
-      const viejo=escenario(meta.saldo,meta.tasaEA,meta.elegida.meses);
-      const dif=nuevo.interes-viejo.interes;
-      abrirModal(`<h3>¿Cambiar el pacto?</h3><p>Pasarías de ${viejo.meses} a ${nuevo.meses} meses.</p>
-        <p>${dif>0?`Pagarías <b>${fmt(dif)}</b> más en intereses, y la deuda dura ${nuevo.meses-viejo.meses} meses más.`:`Te ahorras <b>${fmt(-dif)}</b> en intereses, pero la cuota sube a ${fmt(nuevo.cuota)}.`}</p>
+    const meta=metaDe(b), n=Number(b.dataset.n), nuevo=escenario(meta.saldo,meta.tasaEA,n);
+    const aplicar=()=>{ meta.elegida={meses:n,cuota:nuevo.cuota,desde:hoyISO(),fin:sumarMes(P,n-1)}; meta.decision=null; meta.pausaTerminada=false; meta.revisado=P;
+      pactar(`Pacté “${meta.nombre}” en ${n} meses, pagando ${fmt(nuevo.cuota)} al mes (último pago en ${nombreMes(meta.elegida.fin)}).`); guardar(); cerrarModal(); render(); };
+    if(meta.elegida&&!meta.pausaTerminada){
+      const viejo=escenario(meta.saldo,meta.tasaEA,Math.max(1,mesesEntre(P,meta.elegida.fin)+1)), dif=nuevo.interes-viejo.interes;
+      abrirModal(`<h3>¿Cambiar el pacto?</h3><p>Pasarías a pagar ${fmt(nuevo.cuota)} al mes, con último pago en ${nombreMes(sumarMes(P,n-1))}.</p>
+        <p>${dif>0?`Pagarías <b>${fmt(dif)}</b> más en intereses.`:`Te ahorras <b>${fmt(-dif)}</b> en intereses.`}</p>
         <button class="btn pri full" id="okCambio">Sí, cambiarlo</button><button class="btn full" id="noCambio">Dejarlo como estaba</button>`);
-      $('okCambio').onclick=()=>{ meta.elegida={meses:n,cuota:nuevo.cuota,desde:hoyISO()}; pactar(`Cambié la meta “${meta.nombre}” a ${n} meses (${fmt(nuevo.cuota)} al mes).`); guardar(); cerrarModal(); render(); };
-      $('noCambio').onclick=cerrarModal;
-    } else {
-      meta.elegida={meses:n,cuota:nuevo.cuota,desde:hoyISO()};
-      pactar(`Pacté “${meta.nombre}” en ${n} meses, abonando ${fmt(nuevo.cuota)} al mes.`);
-      guardar(); render();
-    }
+      $('okCambio').onclick=aplicar; $('noCambio').onclick=cerrarModal;
+    } else aplicar();
   });
-  box.querySelectorAll('[data-abonar]').forEach(b=>b.onclick=()=>{
-    const meta=D.metas.find(x=>x.id===b.dataset.abonar), v=numDe($('ab-'+meta.id).value);
-    if(!v){ toast('Escribe el valor del abono'); return; }
-    meta.abonos.push({fecha:hoyISO(),monto:v}); meta.saldo=Math.max(0,meta.saldo-v);
-    D.movs.push({id:uid(),fecha:hoyISO(),tipo:'gasto',monto:v,eje:'deudas',nota:'Abono '+meta.nombre,imprevisto:false});
-    if(meta.saldo===0) pactar(`¡Cumplí la meta “${meta.nombre}”!`);
-    guardar(); toast('Abono anotado'); render();
+  box.querySelectorAll('[data-pago]').forEach(b=>b.onclick=()=>{
+    const meta=metaDe(b), v=numDe($('ab-'+meta.id).value);
+    if(!v){ toast('Escribe el valor pagado'); return; }
+    registrarPago(meta,v,b.dataset.pago); guardar(); toast(b.dataset.pago==='minimo'?'Pago mínimo anotado':'Abono extra anotado'); render();
+  });
+  box.querySelectorAll('[data-mantener]').forEach(b=>b.onclick=()=>{
+    const meta=metaDe(b), restantes=Math.max(1,mesesEntre(P,meta.elegida.fin)+1), e=escenario(meta.saldo,meta.tasaEA,restantes);
+    pactar(`En ${nombreMes(meta.decision.mes)} pagué menos a “${meta.nombre}”: mantengo el último pago en ${nombreMes(meta.elegida.fin)} y subo la cuota a ${fmt(e.cuota)}.`);
+    meta.elegida.cuota=e.cuota; meta.decision=null; meta.revisado=P; guardar(); render();
+  });
+  box.querySelectorAll('[data-correr]').forEach(b=>b.onclick=()=>{
+    const meta=metaDe(b), n=mesesPara(meta.saldo,meta.tasaEA,meta.elegida.cuota); if(!isFinite(n)) return;
+    const fin=sumarMes(P,n-1);
+    pactar(`En ${nombreMes(meta.decision.mes)} pagué menos a “${meta.nombre}”: sigo con ${fmt(meta.elegida.cuota)} al mes y el último pago se corre a ${nombreMes(fin)}.`);
+    meta.elegida.fin=fin; meta.decision=null; meta.revisado=P; guardar(); render();
+  });
+  box.querySelectorAll('[data-pausar]').forEach(b=>b.onclick=()=>{
+    const meta=metaDe(b), k=Number($('pz-'+meta.id).value);
+    const pa={desde:P,hasta:k?sumarMes(P,k-1):null};
+    abrirModal(`<h3>¿Pausar “${esc(meta.nombre)}”?</h3>
+      <p class="small">Mientras esté en pausa la app no te pedirá cumplir la cuota pactada${pa.hasta?` hasta ${nombreMes(pa.hasta)}`:''}. Pero siendo claros: la deuda sigue sumando unos <b>${fmt(Math.round(meta.saldo*tasaMV(meta.tasaEA)))} de intereses al mes</b>, y el pago mínimo del banco sigue siendo obligatorio para no caer en mora.</p>
+      <p class="small">Al terminar la pausa escoges un camino nuevo, calculado con el saldo de ese momento.</p>
+      <button class="btn pri full" id="pzSi">Sí, pausar</button><button class="btn full" id="pzNo">Mejor no</button>`);
+    $('pzSi').onclick=()=>{ meta.pausas.push(pa); meta.decision=null; pactar(`Pausé “${meta.nombre}”${pa.hasta?` hasta ${nombreMes(pa.hasta)}`:' hasta nuevo aviso'}.`); guardar(); cerrarModal(); render(); };
+    $('pzNo').onclick=cerrarModal;
+  });
+  box.querySelectorAll('[data-reanudar]').forEach(b=>b.onclick=()=>{
+    const meta=metaDe(b), pa=meta.pausas.find(x=>!x.cerrada); if(pa){ pa.cerrada=true; pa.hasta=sumarMes(P,-1)<pa.desde?pa.desde:sumarMes(P,-1); }
+    meta.pausaTerminada=true; pactar(`Reanudé “${meta.nombre}”.`); guardar(); render();
   });
   box.querySelectorAll('[data-saldo]').forEach(b=>b.onclick=()=>{
-    const meta=D.metas.find(x=>x.id===b.dataset.saldo), v=numDe($('sa-'+meta.id).value);
+    const meta=metaDe(b), v=numDe($('sa-'+meta.id).value);
     if(!v&&$('sa-'+meta.id).value.trim()!=='0'){ toast('Escribe el saldo'); return; }
-    meta.saldo=v; guardar(); toast('Saldo actualizado'); render();
+    meta.saldo=v; meta.mesInteres=mesCal(hoyISO()); guardar(); toast('Saldo actualizado'); render();
   });
   box.querySelectorAll('[data-tasa]').forEach(b=>b.onclick=()=>{
-    const meta=D.metas.find(x=>x.id===b.dataset.tasa), v=Number(($('ta-'+meta.id).value||'').replace(',','.'));
+    const meta=metaDe(b), v=Number(($('ta-'+meta.id).value||'').replace(',','.'));
     if(!(v>=0&&v<100)){ toast('Escribe la tasa efectiva anual, por ejemplo 28,82'); return; }
-    meta.tasaEA=v; if(meta.elegida){ const e=escenario(meta.saldo,v,meta.elegida.meses); meta.elegida.cuota=e.cuota; }
+    meta.tasaEA=v;
+    if(meta.elegida){ const e=escenario(meta.saldo,v,Math.max(1,mesesEntre(P,meta.elegida.fin)+1)); meta.elegida.cuota=e.cuota; }
     guardar(); toast('Tasa actualizada'); render();
   });
   box.querySelectorAll('[data-borrarmeta]').forEach(b=>b.onclick=()=>{
@@ -934,6 +1017,7 @@ function render(){
   $('sDis').textContent=fmt(disp); $('sDis').style.color=disp<0?'var(--bad)':'';
   $('sCol').textContent=fmt(colchonRestante(m));
 
+  actualizarMetas();
   const av=avisos(m);
   $('avisos').innerHTML=av.map(a=>`<div class="aviso ${a.c}">${a.t}${a.ac?`<div class="acciones">${a.ac.map(x=>`<button class="btn peq" data-ir="${x[1]}">${x[0]}</button>`).join('')}</div>`:''}</div>`).join('');
   $('avisos').querySelectorAll('[data-ir]').forEach(b=>b.onclick=()=>ir(b.dataset.ir));
@@ -1158,15 +1242,14 @@ function procesar(texto, auto, fechaDada){
     const mm=mesDe(hoyISO()), g=gastoEje(mm,e.id), p=presupuesto(mm,e.id);
     return responder(`En ${esc(e.nombre)} llevas ${fmt(g)} de ${fmt(p)} pactados. ${g>p?`Te pasaste por ${fmt(g-p)}.`:`Te quedan ${fmt(p-g)}.`}`);
   }
-  if((m=n.match(/^(?:abona|abonar|abone|abono|abonele|abonale)\s+(.+?)\s+(?:a|al|a la)\s+(.+)$/))){
-    const {monto}=extraerMonto(m[1]);
-    const meta=D.metas.find(x=>norm(x.nombre).split(' ').some(w=>w.length>1&&norm(m[2]).split(' ').includes(w)));
+  if((m=n.match(/^(?:(abona|abonar|abone|abono|abonele|abonale)|(?:pague el |pago |pagar el )?minimo(?: de)?)\s+(.+?)\s+(?:a|al|a la)\s+(.+)$/))){
+    const tipo=m[1]?'extra':'minimo';
+    const {monto}=extraerMonto(m[2]);
+    const meta=D.metas.find(x=>norm(x.nombre).split(' ').some(w=>w.length>1&&norm(m[3]).split(' ').includes(w)));
     if(monto&&meta){
-      meta.abonos.push({fecha:hoyISO(),monto}); meta.saldo=Math.max(0,meta.saldo-monto);
-      D.movs.push({id:uid(),fecha:hoyISO(),tipo:'gasto',monto,eje:'deudas',nota:'Abono '+meta.nombre,imprevisto:false});
-      if(meta.saldo===0) pactar(`¡Cumplí la meta “${meta.nombre}”!`);
+      registrarPago(meta,monto,tipo,F);
       guardar(); render();
-      return responder(meta.saldo===0?`¡Meta cumplida! “${esc(meta.nombre)}” quedó en cero.`:`Abono de ${fmt(monto)} a “${esc(meta.nombre)}”. Saldo: ${fmt(meta.saldo)}.${meta.elegida?` Tu pacto es ${fmt(meta.elegida.cuota)} al mes.`:''}`);
+      return responder(meta.saldo===0?`¡Meta cumplida! “${esc(meta.nombre)}” quedó en cero.`:`${tipo==='minimo'?'Pago mínimo':'Abono extra'} de ${fmt(monto)} a “${esc(meta.nombre)}”. Saldo: ${fmt(meta.saldo)}.${meta.elegida?` Tu pacto es ${fmt(meta.elegida.cuota)} al mes.`:''}`);
     }
   }
   const esConsulta=/^(me da|me alcanza|alcanza|puedo|podria|deberia|me sirve)\b/.test(n);
