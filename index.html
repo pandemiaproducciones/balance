@@ -232,7 +232,7 @@ nav button.act{color:var(--accent);font-weight:600}
 
 /* ---------- utilidades ---------- */
 const $ = id => document.getElementById(id);
-const fmt = n => '$' + Math.round(n||0).toLocaleString('es-CO');
+const fmt = n => (Math.round(n||0)<0?'-':'') + '$' + Math.abs(Math.round(n||0)).toLocaleString('es-CO');
 const pct = n => (Math.round((n||0)*10)/10).toLocaleString('es-CO') + '%';
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,7);
 const hoyISO = () => { const d=new Date(); d.setMinutes(d.getMinutes()-d.getTimezoneOffset()); return d.toISOString().slice(0,10); };
@@ -514,6 +514,8 @@ function ingresosMes(m){
 }
 function gastoEje(m,eje){ return D.movs.filter(x=>x.tipo==='gasto'&&x.eje===eje&&mesDe(x.fecha)===m).reduce((s,x)=>s+x.monto,0); }
 function gastoTotal(m){ return D.movs.filter(x=>x.tipo==='gasto'&&mesDe(x.fecha)===m).reduce((s,x)=>s+x.monto,0); }
+function ahorroUsado(m){ return D.movs.filter(x=>x.tipo==='gasto'&&mesDe(x.fecha)===m).reduce((s,x)=>s+(x.conAhorro||0),0); }
+function disponibleMes(m){ return ingresosMes(m) - gastoTotal(m) + ahorroUsado(m); }
 function ajusteEje(m,eje){ return D.ajustes.filter(a=>a.mes===m&&a.eje===eje).reduce((s,a)=>s+a.delta,0); }
 function presupuesto(m,eje){ const e=ejeById(eje); return (e?e.ideal:0)/100*ingresosMes(m) + ajusteEje(m,eje); }
 function colchonMes(m){ return D.config.colchonPct/100*ingresosMes(m); }
@@ -562,20 +564,22 @@ function detectarEje(t){
 function interpretar(texto){
   let t=texto||'';
   const imprevisto=/imprevist/.test(norm(t));
+  const conAhorro=/(con|del|de mi) ahorro|efectivo guardado|plata guardada/.test(norm(t));
   const esIngreso=/^\s*(ingreso|me pagaron|recibi|entraron|venta|vendi)\b/.test(norm(t));
   const {monto,resto}=extraerMonto(t);
-  let nota=resto.replace(/\bimprevistos?\b/g,'').replace(/\b(ingreso|me pagaron|recibi|entraron|pesos|de|en|por|el|la|los|las|un|una|unos|unas|gaste|gastamos|pague|pagamos|compre|compramos|acabo|acabe|me|mi|mis|tome|saque|hice|anotar|gasto|y|con|del|al)\b/g,' ').replace(/[^a-z0-9ñ ]/g,' ').replace(/\s+/g,' ').trim();
+  let nota=resto.replace(/\bimprevistos?\b/g,'').replace(/(con|del|de mi) ahorros?|efectivo guardado|plata guardada/g,' ').replace(/\b(ingreso|me pagaron|recibi|entraron|pesos|de|en|por|el|la|los|las|un|una|unos|unas|gaste|gastamos|pague|pagamos|compre|compramos|acabo|acabe|me|mi|mis|tome|saque|hice|anotar|gasto|y|con|del|al)\b/g,' ').replace(/[^a-z0-9ñ ]/g,' ').replace(/\s+/g,' ').trim();
   const eje=esIngreso?null:detectarEje(t);
   let montoFinal=monto;
   if(!montoFinal && nota){
     const prev=[...D.movs].reverse().find(x=>norm(x.nota).split(' ')[0]===nota.split(' ')[0]);
     if(prev) montoFinal=prev.monto;
   }
-  return {tipo:esIngreso?'ingreso':'gasto', monto:montoFinal, eje, nota:nota?nota.charAt(0).toUpperCase()+nota.slice(1):'', imprevisto, montoAprendido:!monto&&!!montoFinal};
+  return {tipo:esIngreso?'ingreso':'gasto', monto:montoFinal, eje, nota:nota?nota.charAt(0).toUpperCase()+nota.slice(1):'', imprevisto, conAhorro, montoAprendido:!monto&&!!montoFinal};
 }
 
 /* ---------- registrar ---------- */
 function registrar(mov, hablar){
+  if(mov.conAhorro===true) mov.conAhorro=mov.monto; else if(!mov.conAhorro) delete mov.conAhorro;
   mov.id=uid(); D.movs.push(mov); guardar();
   const e=ejeById(mov.eje);
   const msg = mov.tipo==='ingreso' ? `Anotado: ingreso de ${fmt(mov.monto)}.` : `Anotado: ${mov.nota||'gasto'}, ${fmt(mov.monto)} en ${e?e.nombre:'sin eje'}.`;
@@ -584,7 +588,39 @@ function registrar(mov, hablar){
   if(!$('v-anotar').classList.contains('act')) toast(todo);
   if(hablar) decir(todo);
   render();
+  if(mov.tipo==='gasto') revisarRojo(mov);
   return todo;
+}
+let rojoEnCola=null;
+function revisarRojo(mov){
+  const m=mesDe(mov.fecha), disp=disponibleMes(m);
+  if(disp>=0) return;
+  if($('modalFondo').classList.contains('act')){ rojoEnCola=mov; return; }
+  const falta=-disp, cubrible=Math.min(falta, mov.monto-(mov.conAhorro||0));
+  abrirModal(`<h3>Quedas en ${fmt(disp)}</h3>
+    <p class="small">Con “${esc(mov.nota||'este gasto')}” lo gastado en ${nombreMes(m)} supera lo que entró. Antes de sugerir recortes: ¿de dónde salió la plata?</p>
+    <button class="opcion" id="rjIng">Un ingreso que no anoté<small>Lo agregas como ingreso del mes</small></button>
+    <div id="rjIngBox" style="display:none;margin-top:8px"><div class="fila"><input id="rjIngV" inputmode="numeric" value="${falta.toLocaleString('es-CO')}" aria-label="Valor del ingreso"><input id="rjIngN" placeholder="¿De qué fue?" aria-label="Nota del ingreso"></div>
+      <button class="btn pri full" id="rjIngOk">Anotar ingreso</button></div>
+    <button class="opcion" id="rjAho">Ahorro o efectivo guardado<small>${fmt(cubrible)} de este gasto se pagaron con plata que ya tenías</small></button>
+    <button class="opcion" id="rjMe">Sí me pasé<small>Veamos cómo reacomodarlo</small></button>`);
+  $('rjIng').onclick=()=>{ $('rjIngBox').style.display='block'; $('rjIngV').focus(); };
+  $('rjIngV').oninput=()=>{ const n=numDe($('rjIngV').value); $('rjIngV').value=n?n.toLocaleString('es-CO'):''; };
+  $('rjIngOk').onclick=()=>{ const v=numDe($('rjIngV').value); if(!v){ toast('Escribe el valor'); return; }
+    D.movs.push({id:uid(),fecha:mov.fecha,tipo:'ingreso',monto:v,eje:null,nota:$('rjIngN').value.trim()||'Ingreso no anotado',imprevisto:false});
+    guardar(); cerrarModal(); render(); toast(`Ingreso de ${fmt(v)} anotado`); };
+  $('rjAho').onclick=()=>{ mov.conAhorro=(mov.conAhorro||0)+cubrible; pactar(`Pagué ${fmt(cubrible)} de “${mov.nota||'un gasto'}” con ahorro o efectivo guardado.`); guardar(); cerrarModal(); render(); toast(`Listo: ${fmt(cubrible)} salieron de tus ahorros`); };
+  $('rjMe').onclick=()=>{
+    const e=ejeById(mov.eje), sig=sumarMes(m,1);
+    const metas=D.metas.filter(x=>x.elegida&&x.saldo>0);
+    abrirModal(`<h3>Te pasaste por ${fmt(falta)}</h3><p class="small">Sin regaños: escoge cómo lo reacomodamos.</p>
+      <button class="opcion" id="rjComp">Compensarlo en ${nombreMes(sig)}<small>${e?esc(e.nombre):'Ese eje'} tendrá ${fmt(falta)} menos el próximo mes</small></button>
+      ${metas.length?`<button class="opcion" id="rjMeta">Abonar menos a “${esc(metas[0].nombre)}” el próximo mes<small>La meta se corre un poco</small></button>`:''}
+      <button class="opcion" id="rjDejar">Dejarlo así por ahora<small>Queda registrado y lo vemos al cierre del mes</small></button>`);
+    $('rjComp').onclick=()=>{ if(e) D.ajustes.push({mes:sig,eje:e.id,delta:-falta}); pactar(`Me pasé ${fmt(falta)} en ${nombreMes(m)}: lo compenso en ${nombreMes(sig)}${e?' en '+e.nombre:''}.`); guardar(); cerrarModal(); render(); };
+    if(metas.length) $('rjMeta').onclick=()=>{ pactar(`Me pasé ${fmt(falta)} en ${nombreMes(m)}: abonaré ${fmt(falta)} menos a “${metas[0].nombre}” en ${nombreMes(sig)}.`); guardar(); cerrarModal(); render(); };
+    $('rjDejar').onclick=()=>{ pactar(`Me pasé ${fmt(falta)} en ${nombreMes(m)} y lo dejé sin reacomodar.`); guardar(); cerrarModal(); render(); };
+  };
 }
 function revisarDespuesDeGasto(mov){
   const m=mesDe(mov.fecha), e=ejeById(mov.eje); if(!e) return '';
@@ -735,6 +771,11 @@ function pactar(texto){ D.pactos.push({fecha:hoyISO(),texto}); }
 /* ---------- avisos (claros, sin regaños) ---------- */
 function avisos(m){
   const out=[];
+  const au=ahorroUsado(m);
+  if(au>0){
+    const ant=ahorroUsado(sumarMes(m,-1));
+    out.push({c:ant>0?'warn':'ok',t:ant>0?`Por segundo mes seguido usas tus ahorros: ${fmt(au)} este mes y ${fmt(ant)} el anterior. Vale la pena revisar lo pactado.`:`Este mes usaste ${fmt(au)} de tus ahorros o efectivo guardado.`});
+  }
   if(!D.config.ingresoMensual) out.push({c:'ok',t:'Bienvenido a <b>Balance</b>. Para empezar, escribe tu ingreso neto mensual y revisa el % ideal de cada eje.',ac:[['Ir a Ajustes','ajustes']]});
   const ant=sumarMes(m,-1), ant2=sumarMes(m,-2);
   for(const e of D.config.ejes){
@@ -855,7 +896,8 @@ function render(){
   $('mesTxt').textContent=nombreMes(mesVista);
   const m=mesVista, ing=ingresosMes(m), gas=gastoTotal(m);
   $('sIng').textContent=fmt(ing); $('sGas').textContent=fmt(gas);
-  $('sDis').textContent=fmt(ing-gas); $('sDis').style.color=ing-gas<0?'var(--bad)':'';
+  const disp=disponibleMes(m);
+  $('sDis').textContent=fmt(disp); $('sDis').style.color=disp<0?'var(--bad)':'';
   $('sCol').textContent=fmt(colchonRestante(m));
 
   const av=avisos(m);
@@ -882,7 +924,7 @@ function render(){
   const lista=D.movs.filter(x=>mesDe(x.fecha)===m).sort((a,b)=>b.fecha.localeCompare(a.fecha));
   $('movsLista').innerHTML=lista.length?lista.map(x=>{
     const e=ejeById(x.eje);
-    return `<div class="mov"><div><div>${esc(x.nota||(x.tipo==='ingreso'?'Ingreso extra':'Gasto'))}${x.imprevisto?'<span class="tag">imprevisto</span>':''}</div>
+    return `<div class="mov"><div><div>${esc(x.nota||(x.tipo==='ingreso'?'Ingreso extra':'Gasto'))}${x.imprevisto?'<span class="tag">imprevisto</span>':''}${x.conAhorro?'<span class="tag">con ahorro</span>':''}</div>
       <div class="d">${x.fecha} · ${x.tipo==='ingreso'?'Ingreso':(e?esc(e.nombre):'Sin eje')}</div></div>
       <div style="text-align:right"><div class="m" style="color:${x.tipo==='ingreso'?'var(--ok)':'inherit'}">${x.tipo==='ingreso'?'+':''}${fmt(x.monto)}</div>
       <button class="btn peq" data-borrar="${x.id}" style="margin-top:4px">Borrar</button></div></div>`;
@@ -1095,12 +1137,12 @@ function procesar(texto, auto, fechaDada){
     return responder('No entendí el valor. Prueba con “peaje 12.500” o escribe “ayuda” para ver lo que sé hacer.');
   }
   if(r.tipo==='ingreso'||r.eje){
-    return responder(registrar({fecha:F,tipo:r.tipo,monto:r.monto,eje:r.eje,nota:r.nota,imprevisto:r.imprevisto},false)+(r.montoAprendido?' (Usé el mismo valor de la última vez.)':''));
+    return responder(registrar({fecha:F,tipo:r.tipo,monto:r.monto,eje:r.eje,nota:r.nota,imprevisto:r.imprevisto,conAhorro:r.conAhorro&&r.tipo==='gasto'},false)+(r.montoAprendido?' (Usé el mismo valor de la última vez.)':''));
   }
   if(auto) decir('No supe a qué eje va. Te pregunto en la app.');
   preguntarEje(r, id=>{
     const ap=aprender(r.nota,id);
-    responder(registrar({fecha:F,tipo:'gasto',monto:r.monto,eje:id,nota:r.nota,imprevisto:r.imprevisto},false)+ap);
+    responder(registrar({fecha:F,tipo:'gasto',monto:r.monto,eje:id,nota:r.nota,imprevisto:r.imprevisto,conAhorro:r.conAhorro},false)+ap);
   });
 }
 $('btnRapido').onclick=()=>{ const t=$('txtRapido').value; $('txtRapido').value=''; porVoz=false; procesar(t,false); };
@@ -1158,7 +1200,7 @@ document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>ir(b.dataset.v)
 $('mesAnt').onclick=()=>{ mesVista=sumarMes(mesVista,-1); render(); };
 $('mesSig').onclick=()=>{ mesVista=sumarMes(mesVista,1); render(); };
 function abrirModal(html){ $('modal').innerHTML=html; $('modalFondo').classList.add('act'); }
-function cerrarModal(){ $('modalFondo').classList.remove('act'); }
+function cerrarModal(){ $('modalFondo').classList.remove('act'); if(rojoEnCola){ const m=rojoEnCola; rojoEnCola=null; setTimeout(()=>revisarRojo(m),200); } }
 $('modalFondo').onclick=e=>{ if(e.target.id==='modalFondo') cerrarModal(); };
 let tt=null;
 function toast(t){ const el=$('toast'); el.textContent=t; el.style.display='block'; clearTimeout(tt); tt=setTimeout(()=>el.style.display='none',3200); }
