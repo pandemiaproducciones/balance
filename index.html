@@ -294,7 +294,7 @@ function cargar(){
   D.movs=D.movs||[];D.ajustes=D.ajustes||[];D.pactos=D.pactos||[];D.metas=D.metas||[];D.pendientes=D.pendientes||[];D.config.comercios=D.config.comercios||{};D.config.ignorar=D.config.ignorar||[];
 }
 function guardarLocal(){ try{ localStorage.setItem(CLAVE, JSON.stringify(D)); }catch(e){ toast('No se pudo guardar en este navegador'); } }
-function guardar(){ guardarLocal(); programarSubida(); }
+function guardar(){ D._ts=Date.now(); guardarLocal(); programarSubida(); }
 
 /* ---------- nube cifrada ---------- */
 let NUBE=null; try{ NUBE=JSON.parse(localStorage.getItem('balance_nube2')||'null'); }catch(e){}
@@ -352,7 +352,9 @@ async function bajar(){
   if(!r.llaves){ if(!LLAVE) return modalCrearClave(); return subir(); }
   if(!LLAVE) return modalPedirClave(r);
   if(r.datos){
-    try{ D=await descifrar(r.datos); D.movs=D.movs||[];D.ajustes=D.ajustes||[];D.pactos=D.pactos||[];D.metas=D.metas||[];D.pendientes=D.pendientes||[];D.config.comercios=D.config.comercios||{};D.config.ignorar=D.config.ignorar||[]; guardarLocal(); render(); estadoNube('Sincronizado y cifrado · '+horaYa()); }
+    let remoto; try{ remoto=await descifrar(r.datos); }catch(e){ LLAVE=null; try{ localStorage.removeItem('balance_llave'); }catch(x){} return modalPedirClave(r); }
+    if((remoto._ts||0)<(D._ts||0)){ await subir(); if(r.bandeja&&r.bandeja.length) procesarBandeja(r.bandeja); return; }
+    try{ D=remoto; D.movs=D.movs||[];D.ajustes=D.ajustes||[];D.pactos=D.pactos||[];D.metas=D.metas||[];D.pendientes=D.pendientes||[];D.config.comercios=D.config.comercios||{};D.config.ignorar=D.config.ignorar||[]; guardarLocal(); render(); estadoNube('Sincronizado y cifrado · '+horaYa()); }
     catch(e){ LLAVE=null; try{ localStorage.removeItem('balance_llave'); }catch(x){} return modalPedirClave(r); }
   } else await subir();
   if(r.bandeja&&r.bandeja.length) procesarBandeja(r.bandeja);
