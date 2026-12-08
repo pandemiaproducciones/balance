@@ -450,21 +450,15 @@ function modalSiri(){
 }
 function modalAuto(){
   const cod=`${NUBE.u}?accion=anotar&t=${NUBE.t}&texto=`;
-  abrirModal(`<h3>Automatizar compras</h3>
-    <p class="small">Las compras llegan a <b>Por confirmar</b> en Inicio. Nada se anota sin que tú lo confirmes. Se crean una sola vez en la app <b>Atajos → Automatización → Nueva automatización</b>, y en cada una escoges <b>Ejecutar inmediatamente</b>.</p>
-    <p style="margin-bottom:4px"><b>1. Pagos con Wallet</b></p>
-    <ol class="small" style="padding-left:18px;color:var(--ink);margin-top:0">
-      <li>Disparador: <b>Transacción</b> (Billetera) → escoge tus tarjetas.</li>
-      <li>Acción <b>Texto</b>: escribe <code>WALLET: </code> e inserta las variables <b>Monto</b>, una barra <code>|</code>, <b>Comerciante</b>, otra barra <code>|</code> y <b>Tarjeta</b>.</li>
-      <li>Acción <b>Codificar URL</b> (entrada: el Texto).</li>
-      <li>Acción <b>Texto</b>: pega tu código de conexión y al final inserta <b>Texto codificado</b>.</li>
-      <li>Acción <b>Obtener contenido de URL</b>.</li>
-    </ol>
-    <p style="margin-bottom:4px"><b>2. Mensajes del banco (SMS)</b></p>
+  abrirModal(`<h3>Automatizar compras con SMS</h3>
+    <p class="small">Las compras llegan a <b>Por confirmar</b> en Inicio. Nada se anota sin que tú lo confirmes. Se crea una sola vez en la app <b>Atajos</b>. En el disparador deja <b>Automatización</b> encendida y <b>Confirmar antes de ejecutar</b> apagada.</p>
+    <p style="margin-bottom:4px"><b>Mensajes del banco (SMS)</b></p>
     <ol class="small" style="padding-left:18px;color:var(--ink);margin-top:0">
       <li>Disparador: <b>Mensaje</b> → Remitente: el número del banco (Davivienda: <b>87188</b>).</li>
       <li>Acción <b>Texto</b>: escribe <code>SMS: </code> e inserta la variable <b>Mensaje</b> (o <i>Entrada del atajo</i>).</li>
-      <li>Igual que arriba: <b>Codificar URL</b> → <b>Texto</b> con tu código + Texto codificado → <b>Obtener contenido de URL</b>.</li>
+      <li>Acción <b>Codificar URL</b> (entrada: el Texto).</li>
+      <li>Acción <b>Texto</b>: pega tu código de conexión y al final inserta <b>Texto codificado de URL</b>.</li>
+      <li>Acción <b>Obtener contenido de URL</b>.</li>
     </ol>
     <button class="btn pri full" id="auCopiar">Copiar mi código de conexión</button>
     <p class="small" style="color:var(--bad)">Este código es personal: no lo compartas.</p>
@@ -478,7 +472,7 @@ function pintarConexion(){
     box.innerHTML=`<p style="margin:0 0 6px">Conectado como <b>${esc(NUBE.n)}</b>. Tus datos se guardan cifrados.</p>
       <button class="btn full" id="cxProbar">Probar conexión</button>
       <button class="btn full" id="cxSiri">Configurar Siri</button>
-      <button class="btn full" id="cxAuto">Automatizar compras (Wallet y SMS)</button>
+      <button class="btn full" id="cxAuto">Automatizar compras (SMS del banco)</button>
       <button class="btn full" id="cxClave">Cambiar contraseña</button>
       <button class="btn full danger" id="cxSalir">Desconectar este dispositivo</button>`;
     $('cxProbar').onclick=async()=>{
