@@ -133,6 +133,7 @@ nav button.act{color:var(--accent);font-weight:600}
       <div class="fila" style="margin-top:10px"><input id="txtRapido" placeholder="peaje 12.500 · ¿cómo voy?" enterkeyhint="send" autocomplete="off"><button class="btn pri" id="btnRapido" style="flex:0 0 auto">Enviar</button></div>
       <button class="mic" id="btnMic" style="margin-top:10px">🎙️ Hablar</button>
       <p class="small" id="micAyuda" style="margin:8px 0 0"></p>
+      <button class="btn full" id="btnExtracto" style="margin-top:8px">Pegar movimientos de un extracto</button>
     </div>
     <div class="card">
       <h2>Anotar con detalle</h2>
@@ -594,7 +595,7 @@ function registrar(mov, hablar){
 let rojoEnCola=null;
 function revisarRojo(mov){
   const m=mesDe(mov.fecha), disp=disponibleMes(m);
-  if(disp>=0) return;
+  if(disp>=0||!D.config.ingresoMensual) return;
   if($('modalFondo').classList.contains('act')){ rojoEnCola=mov; return; }
   const falta=-disp, cubrible=Math.min(falta, mov.monto-(mov.conAhorro||0));
   abrirModal(`<h3>Quedas en ${fmt(disp)}</h3>
@@ -1086,6 +1087,14 @@ function preguntarEje(r, onElegir){
 }
 function procesar(texto, auto, fechaDada){
   texto=(texto||'').trim(); if(!texto) return;
+  const lineasExt=texto.split(/\n+/).map(x=>x.trim()).filter(x=>/^EXTRACTO\s*:/i.test(x));
+  if(lineasExt.length){
+    burbuja('yo', esc(`(${lineasExt.length} movimientos del extracto)`));
+    let n=0, dup=0;
+    for(const l of lineasExt){ if(agregarPendiente({texto:l,fecha:hoyISO()})){ n++; if(D.pendientes[D.pendientes.length-1].dup) dup++; } }
+    guardar(); render();
+    return responder(`Pasé ${n} movimientos a <b>Por confirmar</b> en Inicio.${dup?` ${dup} ${dup===1?'parece duplicado':'parecen duplicados'}: revísalos.`:''}${lineasExt.length-n?` ${lineasExt.length-n===1?'1 no traía valor o era de un tipo que ignoras':(lineasExt.length-n)+' no traían valor o eran de un tipo que ignoras'}.`:''}`,[['Ver en Inicio',()=>ir('inicio')]]);
+  }
   const F=fechaDada||hoyISO();
   burbuja('yo', esc(texto));
   const n=norm(texto).replace(/[¿?¡!]/g,' ').replace(/\s+/g,' ').trim();
@@ -1145,6 +1154,18 @@ function procesar(texto, auto, fechaDada){
     responder(registrar({fecha:F,tipo:'gasto',monto:r.monto,eje:id,nota:r.nota,imprevisto:r.imprevisto,conAhorro:r.conAhorro},false)+ap);
   });
 }
+$('btnExtracto').onclick=()=>{
+  const instr=`Lee este extracto bancario y devuélveme SOLO los movimientos de salida de dinero (compras, pagos, transferencias, retiros), uno por línea, con este formato exacto y sin nada más:\nEXTRACTO: AAAA-MM-DD|VALOR|COMERCIO O DESCRIPCIÓN|TIPO\nVALOR va sin puntos, comas ni signo de pesos. No incluyas ingresos, abonos que me hagan ni movimientos entre mis propias cuentas o bolsillos.`;
+  abrirModal(`<h3>Movimientos de un extracto</h3>
+    <p class="small"><b>1.</b> Copia esta instrucción y pásasela a tu asistente de IA (Claude u otro) junto con tu extracto.</p>
+    <button class="btn full" id="exCopiar">Copiar instrucción</button>
+    <p class="small"><b>2.</b> Pega aquí lo que te responda:</p>
+    <textarea id="exTexto" style="min-height:160px" placeholder="EXTRACTO: 2026-12-03|25000|TIENDA DON JOSE|Compra"></textarea>
+    <button class="btn pri full" id="exOk">Pasar a Por confirmar</button><button class="btn full" id="exNo">Cancelar</button>`);
+  $('exCopiar').onclick=()=>{ if(navigator.clipboard) navigator.clipboard.writeText(instr).then(()=>toast('Instrucción copiada'),()=>mostrarTexto(instr)); else mostrarTexto(instr); };
+  $('exNo').onclick=cerrarModal;
+  $('exOk').onclick=()=>{ const t=$('exTexto').value; if(!/EXTRACTO\s*:/i.test(t)){ toast('No encontré líneas que empiecen por EXTRACTO:'); return; } cerrarModal(); ir('anotar'); procesar(t,false); };
+};
 $('btnRapido').onclick=()=>{ const t=$('txtRapido').value; $('txtRapido').value=''; porVoz=false; procesar(t,false); };
 $('txtRapido').onkeydown=e=>{ if(e.key==='Enter') $('btnRapido').click(); };
 
