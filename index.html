@@ -87,6 +87,9 @@ nav button.act{color:var(--accent);font-weight:600}
 .burb{padding:9px 12px;border-radius:14px;max-width:88%;font-size:15px}
 .burb.yo{align-self:flex-end;background:var(--accent);color:#fff;border-bottom-right-radius:4px}
 .burb.app{align-self:flex-start;background:var(--bg);border:1px solid var(--line);border-bottom-left-radius:4px}
+.pend{border:1px solid var(--warn);background:var(--warn-soft);border-radius:12px;padding:10px 12px;margin-top:8px}
+.pend .fila{margin-top:8px}
+.chip{display:inline-block;font-size:11px;padding:1px 7px;border-radius:20px;border:1px solid var(--line);margin-right:4px;color:var(--muted)}
 .burb .acciones{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 </style>
 </head>
@@ -100,6 +103,7 @@ nav button.act{color:var(--accent);font-weight:600}
   <!-- INICIO -->
   <section class="vista act" id="v-inicio">
     <div id="avisos"></div>
+    <div id="porConfirmar"></div>
     <div class="grid2" style="margin-bottom:12px">
       <div class="stat"><div class="l">Ingresos del mes</div><div class="v" id="sIng"></div></div>
       <div class="stat"><div class="l">Gastado</div><div class="v" id="sGas"></div></div>
@@ -248,11 +252,11 @@ function porDefecto(){
       ingresoMensual:0,
       colchonPct:5,
       ejes:[
-        {id:'hogar',nombre:'Hogar',color:'#2f7fc1',ideal:22,palabras:'mercado, supermercado, servicios, luz, agua, gas, internet, celular, administracion, arriendo, aseo, drogueria, farmacia, casa'},
+        {id:'hogar',nombre:'Hogar',color:'#2f7fc1',ideal:22,palabras:'mercado, supermercado, exito, d1, ara, olimpica, jumbo, carulla, makro, colsubsidio, servicios, luz, agua, gas, internet, celular, administracion, arriendo, aseo, drogueria, farmacia, casa'},
         {id:'deudas',nombre:'Deudas',color:'#b23b3b',ideal:30,palabras:'tarjeta, hipoteca, hipotecario, credito, cuota, prestamo, banco, abono'},
-        {id:'transporte',nombre:'Transporte',color:'#d98a1c',ideal:10,palabras:'peaje, gasolina, tanqueo, tanquee, parqueadero, taxi, bus, soat, lavada, aceite, mecanico, llantas, carro, tecnomecanica'},
+        {id:'transporte',nombre:'Transporte',color:'#d98a1c',ideal:10,palabras:'peaje, gasolina, tanqueo, tanquee, parqueadero, taxi, bus, soat, lavada, aceite, mecanico, llantas, carro, tecnomecanica, eds, terpel, primax, texaco, gasolinera, estacion'},
         {id:'proyectos',nombre:'Proyectos',color:'#7a5bd1',ideal:10,palabras:'madera, cuerdas, herramienta, herramientas, luteria, lutheria, curso, laca, barniz, pegante, lija, laser, estampado, vinilo, taller'},
-        {id:'social',nombre:'Vida social',color:'#1f9e7e',ideal:13,palabras:'comida, almuerzo, cena, restaurante, cerveza, trago, cine, salida, paseo, cafe, tinto, invitacion, regalo, domicilio, gusto, ropa'},
+        {id:'social',nombre:'Vida social',color:'#1f9e7e',ideal:13,palabras:'comida, almuerzo, cena, restaurante, taqueria, pizzeria, rappi, panaderia, bar, burger, cerveza, trago, cine, salida, paseo, cafe, tinto, invitacion, regalo, domicilio, gusto, ropa'},
         {id:'ahorro',nombre:'Ahorro',color:'#5f8f2a',ideal:10,palabras:'ahorro, ahorre, cdt, bolsillo, inversion'}
       ]
     },
@@ -264,7 +268,7 @@ let D;
 function cargar(){
   try{ const t=localStorage.getItem(CLAVE); D=t?JSON.parse(t):porDefecto(); }
   catch(e){ D=porDefecto(); }
-  D.movs=D.movs||[];D.ajustes=D.ajustes||[];D.pactos=D.pactos||[];D.metas=D.metas||[];
+  D.movs=D.movs||[];D.ajustes=D.ajustes||[];D.pactos=D.pactos||[];D.metas=D.metas||[];D.pendientes=D.pendientes||[];D.config.comercios=D.config.comercios||{};D.config.ignorar=D.config.ignorar||[];
 }
 function guardarLocal(){ try{ localStorage.setItem(CLAVE, JSON.stringify(D)); }catch(e){ toast('No se pudo guardar en este navegador'); } }
 function guardar(){ guardarLocal(); programarSubida(); }
@@ -325,16 +329,22 @@ async function bajar(){
   if(!r.llaves){ if(!LLAVE) return modalCrearClave(); return subir(); }
   if(!LLAVE) return modalPedirClave(r);
   if(r.datos){
-    try{ D=await descifrar(r.datos); D.movs=D.movs||[];D.ajustes=D.ajustes||[];D.pactos=D.pactos||[];D.metas=D.metas||[]; guardarLocal(); render(); estadoNube('Sincronizado y cifrado · '+horaYa()); }
+    try{ D=await descifrar(r.datos); D.movs=D.movs||[];D.ajustes=D.ajustes||[];D.pactos=D.pactos||[];D.metas=D.metas||[];D.pendientes=D.pendientes||[];D.config.comercios=D.config.comercios||{};D.config.ignorar=D.config.ignorar||[]; guardarLocal(); render(); estadoNube('Sincronizado y cifrado · '+horaYa()); }
     catch(e){ LLAVE=null; try{ localStorage.removeItem('balance_llave'); }catch(x){} return modalPedirClave(r); }
   } else await subir();
   if(r.bandeja&&r.bandeja.length) procesarBandeja(r.bandeja);
 }
 async function procesarBandeja(items){
-  ir('anotar');
-  burbuja('app',`Tienes ${items.length} ${items.length===1?'anotación':'anotaciones'} desde Siri:`);
-  porVoz=false;
-  for(const it of items) procesar(it.texto,false,it.fecha);
+  const avisosAuto=items.filter(it=>/^\s*(SMS|WALLET)\s*:/i.test(it.texto));
+  const dictados=items.filter(it=>!/^\s*(SMS|WALLET)\s*:/i.test(it.texto));
+  let nuevos=0; for(const it of avisosAuto) if(agregarPendiente(it)) nuevos++;
+  if(avisosAuto.length){ guardar(); render(); if(nuevos) toast(`${nuevos} ${nuevos===1?'compra':'compras'} por confirmar`); }
+  if(dictados.length){
+    ir('anotar');
+    burbuja('app',`Tienes ${dictados.length} ${dictados.length===1?'anotación':'anotaciones'} desde Siri:`);
+    porVoz=false;
+    for(const it of dictados) procesar(it.texto,false,(it.fecha||'').slice(0,10));
+  }
   try{ await api('bandejaOk',{ids:items.map(x=>x.id)}); }catch(e){}
 }
 document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible') bajar(); });
@@ -437,12 +447,37 @@ function modalSiri(){
   $('srCopiar').onclick=()=>{ if(navigator.clipboard) navigator.clipboard.writeText(cod).then(()=>toast('Código de Siri copiado'),()=>mostrarTexto(cod)); else mostrarTexto(cod); };
   $('srCerrar').onclick=cerrarModal;
 }
+function modalAuto(){
+  const cod=`${NUBE.u}?accion=anotar&t=${NUBE.t}&texto=`;
+  abrirModal(`<h3>Automatizar compras</h3>
+    <p class="small">Las compras llegan a <b>Por confirmar</b> en Inicio. Nada se anota sin que tú lo confirmes. Se crean una sola vez en la app <b>Atajos → Automatización → Nueva automatización</b>, y en cada una escoges <b>Ejecutar inmediatamente</b>.</p>
+    <p style="margin-bottom:4px"><b>1. Pagos con Wallet</b></p>
+    <ol class="small" style="padding-left:18px;color:var(--ink);margin-top:0">
+      <li>Disparador: <b>Transacción</b> (Billetera) → escoge tus tarjetas.</li>
+      <li>Acción <b>Texto</b>: escribe <code>WALLET: </code> e inserta las variables <b>Monto</b>, una barra <code>|</code>, <b>Comerciante</b>, otra barra <code>|</code> y <b>Tarjeta</b>.</li>
+      <li>Acción <b>Codificar URL</b> (entrada: el Texto).</li>
+      <li>Acción <b>Texto</b>: pega tu código de conexión y al final inserta <b>Texto codificado</b>.</li>
+      <li>Acción <b>Obtener contenido de URL</b>.</li>
+    </ol>
+    <p style="margin-bottom:4px"><b>2. Mensajes del banco (SMS)</b></p>
+    <ol class="small" style="padding-left:18px;color:var(--ink);margin-top:0">
+      <li>Disparador: <b>Mensaje</b> → Remitente: el número del banco (Davivienda: <b>87188</b>).</li>
+      <li>Acción <b>Texto</b>: escribe <code>SMS: </code> e inserta la variable <b>Mensaje</b> (o <i>Entrada del atajo</i>).</li>
+      <li>Igual que arriba: <b>Codificar URL</b> → <b>Texto</b> con tu código + Texto codificado → <b>Obtener contenido de URL</b>.</li>
+    </ol>
+    <button class="btn pri full" id="auCopiar">Copiar mi código de conexión</button>
+    <p class="small" style="color:var(--bad)">Este código es personal: no lo compartas.</p>
+    <button class="btn full" id="auCerrar">Cerrar</button>`);
+  $('auCopiar').onclick=()=>{ if(navigator.clipboard) navigator.clipboard.writeText(cod).then(()=>toast('Código copiado'),()=>mostrarTexto(cod)); else mostrarTexto(cod); };
+  $('auCerrar').onclick=cerrarModal;
+}
 function pintarConexion(){
   const box=$('conexion'); if(!box) return;
   if(NUBE){
     box.innerHTML=`<p style="margin:0 0 6px">Conectado como <b>${esc(NUBE.n)}</b>. Tus datos se guardan cifrados.</p>
       <button class="btn full" id="cxProbar">Probar conexión</button>
       <button class="btn full" id="cxSiri">Configurar Siri</button>
+      <button class="btn full" id="cxAuto">Automatizar compras (Wallet y SMS)</button>
       <button class="btn full" id="cxClave">Cambiar contraseña</button>
       <button class="btn full danger" id="cxSalir">Desconectar este dispositivo</button>`;
     $('cxProbar').onclick=async()=>{
@@ -451,7 +486,7 @@ function pintarConexion(){
       try{ const r=await api('leer'); res.push('Envío: '+(r.ok?'OK':'responde con error: '+r.error)); }catch(e){ res.push('Envío: FALLA ('+e.message+')'); }
       estadoNube(res.join(' · ')); if(res.every(x=>/OK/.test(x))) bajar();
     };
-    $('cxSiri').onclick=modalSiri; $('cxClave').onclick=modalCambiarClave;
+    $('cxSiri').onclick=modalSiri; $('cxAuto').onclick=modalAuto; $('cxClave').onclick=modalCambiarClave;
     $('cxSalir').onclick=()=>{ if(confirm('¿Desconectar este dispositivo? Tus datos siguen guardados y cifrados en la nube.')){ NUBE=null; LLAVE=null; try{ localStorage.removeItem('balance_nube2'); localStorage.removeItem('balance_llave'); }catch(e){} estadoNube(''); pintarConexion(); } };
   } else {
     box.innerHTML=`<p class="small" style="margin:0">Pide tu link de conexión a quien administra Balance y ábrelo en este dispositivo. También puedes pegarlo aquí:</p>
@@ -561,6 +596,93 @@ function revisarDespuesDeGasto(mov){
   const dia=new Date().getDate();
   if(pres>0 && gastado/pres>=0.8 && dia<=20 && mesDe(hoyISO())===m) return `Ojo: ${e.nombre} ya va en ${Math.round(gastado/pres*100)}% de lo pactado y apenas vamos en el día ${dia}.`;
   return pres>0?`Te quedan ${fmt(pres-gastado)} en ${e.nombre}.`:'';
+}
+
+/* ---------- compras por confirmar (Wallet y SMS) ---------- */
+const normCom = c => norm(c).replace(/\b(sas|s a s|ltda|sa|s a|co|col|colombia)\b/g,' ').replace(/[^a-z0-9ñ ]/g,' ').replace(/\s+/g,' ').trim();
+function parsearAviso(texto, fechaBandeja){
+  const t=String(texto||''), origen=/^\s*WALLET/i.test(t)?'wallet':'sms';
+  const cuerpo=t.replace(/^\s*(SMS|WALLET)\s*:\s*/i,'').trim();
+  let monto=0, comercio='', tipo='', hora='';
+  const dia=(fechaBandeja||hoyISO()).slice(0,10), horaB=(fechaBandeja||'').slice(11,16);
+  if(origen==='wallet'){
+    const p=cuerpo.split('|');
+    monto=numDe(String(p[0]).split(/[.,]\d{1,2}$/)[0]); comercio=(p[1]||'').trim(); tipo='Pago con Wallet'+(p[2]?' · '+p[2].trim():'');
+    hora=horaB;
+  } else {
+    const m=cuerpo.match(/DAVIVIENDA\s*\.?\s*(.+?),\s*\$\s*([\d.,]+)\s*,\s*(.*?),\s*Hora\s*(\d{1,2}:\d{2})\s*,\s*Lugar\s*(.+?)\.?\s*$/i);
+    if(m){ tipo=m[1].replace(/\s+/g,' ').trim(); monto=numDe(m[2].replace(/[.,]\d{2}$/,'')); hora=m[4].padStart(5,'0'); comercio=m[5].trim(); }
+    else { const d=cuerpo.match(/\$\s*([\d.,]+)/); monto=d?numDe(d[1].replace(/[.,]\d{2}$/,'')):0; tipo=cuerpo.slice(0,60); hora=horaB; }
+  }
+  return {origen, monto, comercio, tipo, fecha:dia, hora, texto:cuerpo};
+}
+function claveTipo(a){ return normCom(a.tipo.replace(/·.*$/,'')); }
+function esIgnorado(a){ const k=claveTipo(a); return D.config.ignorar.some(x=>x&&k.includes(x)); }
+const minutos = (f,h) => { const [a,b]=(h||'00:00').split(':').map(Number); return new Date(f+'T00:00:00').getTime()/60000 + a*60 + b; };
+function agregarPendiente(it){
+  const a=parsearAviso(it.texto, it.fecha);
+  if(!a.monto) return false;
+  if(/bolsillo a cuenta|cuenta a bolsillo/i.test(a.tipo)) return false;
+  if(esIgnorado(a)) return false;
+  const t=minutos(a.fecha,a.hora);
+  const gemelo=D.pendientes.find(p=>p.monto===a.monto && Math.abs(minutos(p.fecha,p.hora)-t)<=15 && !p.origenes.includes(a.origen));
+  if(gemelo){ gemelo.origenes.push(a.origen); gemelo.textos.push(a.texto); gemelo.avisos=(gemelo.avisos||1)+1; if(!gemelo.comercio||a.origen==='sms') gemelo.comercio=a.comercio||gemelo.comercio; return false; }
+  const yaMov=D.movs.find(m=>m.monto===a.monto && m.fecha===a.fecha && m.origen && Math.abs(minutos(m.fecha,m.hora||'00:00')-t)<=15);
+  if(yaMov) return false;
+  D.pendientes.push({id:uid(), monto:a.monto, comercio:a.comercio, tipo:a.tipo, fecha:a.fecha, hora:a.hora, origenes:[a.origen], textos:[a.texto], ejeSug:sugerirEje(a)});
+  return true;
+}
+function sugerirEje(a){
+  const k=normCom(a.comercio);
+  if(k && D.config.comercios[k]) return D.config.comercios[k];
+  if(!a.comercio||/^app\b/i.test(a.comercio.trim())) return '';
+  return detectarEje(a.comercio.replace(/^pse\s+/i,'')) || '';
+}
+function renderPendientes(){
+  const box=$('porConfirmar'); if(!box) return;
+  const ps=[...D.pendientes].sort((x,y)=>(y.fecha+y.hora).localeCompare(x.fecha+x.hora));
+  if(!ps.length){ box.innerHTML=''; return; }
+  const metas=D.metas.filter(m=>m.saldo>0);
+  box.innerHTML=`<div class="card"><h2>Por confirmar (${ps.length})</h2>`+ps.map(p=>`
+    <div class="pend" data-p="${p.id}">
+      <div style="display:flex;justify-content:space-between;gap:8px"><b>${fmt(p.monto)}</b><span class="small">${p.fecha.slice(8,10)}/${p.fecha.slice(5,7)} ${esc(p.hora||'')}</span></div>
+      <div>${esc(p.comercio||'Sin comercio')}</div>
+      <div class="small">${esc(p.tipo)}</div>
+      <div style="margin-top:4px">${p.origenes.map(o=>`<span class="chip">${o==='wallet'?'Wallet':'SMS'}</span>`).join('')}</div>
+      <div class="fila"><select data-eje aria-label="Eje">${D.config.ejes.map(e=>`<option value="${e.id}" ${e.id===p.ejeSug?'selected':''}>${esc(e.nombre)}</option>`).join('')}${p.ejeSug?'':'<option value="" selected>¿A qué eje va?</option>'}</select>
+        <button class="btn pri peq" data-ok style="flex:0 0 auto">✓ Confirmar</button></div>
+      <div class="acciones" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">
+        ${metas.map(m=>`<button class="btn peq" data-meta="${m.id}">Abono a ${esc(m.nombre)}</button>`).join('')}
+        ${p.origenes.length>1?'<button class="btn peq" data-dos>Son dos compras</button>':''}
+        <button class="btn peq danger" data-no>✗ No es un gasto</button>
+      </div></div>`).join('')+`</div>`;
+  box.querySelectorAll('.pend').forEach(el=>{
+    const p=D.pendientes.find(x=>x.id===el.dataset.p);
+    const quitar=()=>{ D.pendientes=D.pendientes.filter(x=>x.id!==p.id); };
+    el.querySelector('[data-ok]').onclick=()=>{
+      const eje=el.querySelector('[data-eje]').value; if(!eje){ toast('Escoge a qué eje va'); return; }
+      const k=normCom(p.comercio); if(k) D.config.comercios[k]=eje;
+      quitar();
+      registrar({fecha:p.fecha,hora:p.hora,tipo:'gasto',monto:p.monto,eje,nota:p.comercio?p.comercio.replace(/\b(S\.?A\.?S\.?|LTDA)\b\.?/gi,'').trim():p.tipo,imprevisto:false,origen:p.origenes.join('+')},false);
+    };
+    el.querySelectorAll('[data-meta]').forEach(b=>b.onclick=()=>{
+      const meta=D.metas.find(m=>m.id===b.dataset.meta);
+      meta.abonos.push({fecha:p.fecha,monto:p.monto}); meta.saldo=Math.max(0,meta.saldo-p.monto);
+      quitar();
+      D.movs.push({id:uid(),fecha:p.fecha,hora:p.hora,tipo:'gasto',monto:p.monto,eje:'deudas',nota:'Abono '+meta.nombre,imprevisto:false,origen:p.origenes.join('+')});
+      if(meta.saldo===0) pactar(`¡Cumplí la meta “${meta.nombre}”!`);
+      guardar(); render(); toast(`Abono de ${fmt(p.monto)} a ${meta.nombre}`);
+    });
+    const dos=el.querySelector('[data-dos]');
+    if(dos) dos.onclick=()=>{ const o=p.origenes.pop(); p.textos.pop(); D.pendientes.push({...p,id:uid(),origenes:[o],textos:[p.textos[0]||'']}); guardar(); render(); };
+    el.querySelector('[data-no]').onclick=()=>{
+      const k=claveTipo(p);
+      abrirModal(`<h3>No es un gasto</h3><p class="small">Lo quito de la lista. ¿Ignoro de ahora en adelante los avisos de este tipo?</p><p><b>${esc(p.tipo)}</b></p>
+        <button class="btn pri full" id="ignSi">Sí, ignorar los de este tipo</button><button class="btn full" id="ignNo">Solo quitar este</button>`);
+      $('ignSi').onclick=()=>{ if(k&&!D.config.ignorar.includes(k)) D.config.ignorar.push(k); quitar(); pactar(`Ignorar avisos de tipo “${p.tipo}”.`); guardar(); cerrarModal(); render(); };
+      $('ignNo').onclick=()=>{ quitar(); guardar(); cerrarModal(); render(); };
+    };
+  });
 }
 
 /* ---------- modal de imprevisto ---------- */
@@ -710,6 +832,7 @@ function renderMetas(){
 /* ---------- render principal ---------- */
 let chart=null;
 function render(){
+  D.pendientes=D.pendientes||[];D.config.comercios=D.config.comercios||{};D.config.ignorar=D.config.ignorar||[];
   $('mesTxt').textContent=nombreMes(mesVista);
   const m=mesVista, ing=ingresosMes(m), gas=gastoTotal(m);
   $('sIng').textContent=fmt(ing); $('sGas').textContent=fmt(gas);
@@ -749,6 +872,7 @@ function render(){
     if(confirm('¿Borrar este movimiento?')){ D.movs=D.movs.filter(x=>x.id!==b.dataset.borrar); guardar(); render(); }
   });
 
+  renderPendientes();
   renderMetas();
   renderConf();
 }

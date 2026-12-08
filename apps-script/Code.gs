@@ -177,7 +177,7 @@ function leer(ss, u) {
     else if (String(f[0]).indexOf('datos') === 0) datos += String(f[1]);
   });
   const bandeja = ss.getSheetByName('Bandeja').getDataRange().getValues().slice(1).filter(function (f) { return f[0]; })
-    .map(function (f) { return { id: String(f[0]), fecha: f[1] instanceof Date ? Utilities.formatDate(f[1], 'America/Bogota', 'yyyy-MM-dd') : String(f[1]), texto: String(f[2]) }; });
+    .map(function (f) { return { id: String(f[0]), fecha: f[1] instanceof Date ? Utilities.formatDate(f[1], 'America/Bogota', 'yyyy-MM-dd HH:mm') : String(f[1]), texto: String(f[2]) }; });
   return { ok: true, usuario: u.usuario, llaves: llaves, datos: datos ? JSON.parse(datos) : null, bandeja: bandeja };
 }
 
@@ -197,8 +197,9 @@ function guardar(ss, p) {
 function anotar(ss, t) {
   t = String(t || '').trim();
   if (!t) return 'No escuché nada para anotar.';
-  const hoy = Utilities.formatDate(new Date(), 'America/Bogota', 'yyyy-MM-dd');
-  ss.getSheetByName('Bandeja').appendRow([Utilities.getUuid().slice(0, 8), hoy, t]);
+  if (/^\s*(SMS|WALLET)\s*:/i.test(t)) { ss.getSheetByName('Bandeja').appendRow([Utilities.getUuid().slice(0, 8), "'" + Utilities.formatDate(new Date(), 'America/Bogota', 'yyyy-MM-dd HH:mm'), t]); return 'Compra recibida para confirmar en Balance.'; }
+  const ahora = Utilities.formatDate(new Date(), 'America/Bogota', 'yyyy-MM-dd HH:mm');
+  ss.getSheetByName('Bandeja').appendRow([Utilities.getUuid().slice(0, 8), "'" + ahora, t]);
   return 'Listo, anotado: ' + t + '.';
 }
 
