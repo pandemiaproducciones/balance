@@ -631,8 +631,9 @@ function agregarPendiente(it){
   const t=minutos(a.fecha,a.hora);
   if(a.origen==='extracto'){
     const mismo=x=>x.monto===a.monto && x.fecha===a.fecha;
-    if(D.movs.some(mismo)||D.pendientes.some(mismo)) return false;
-    D.pendientes.push({id:uid(), monto:a.monto, comercio:a.comercio, tipo:a.tipo, fecha:a.fecha, hora:a.hora, origenes:['extracto'], textos:[a.texto], ejeSug:sugerirEje(a)});
+    const mov=D.movs.find(x=>x.tipo==='gasto'&&mismo(x)), pen=D.pendientes.find(mismo);
+    const dup=mov?`ya anotado como “${mov.nota||'gasto'}”`:(pen?`ya está por confirmar como “${pen.comercio||pen.tipo}”`:'');
+    D.pendientes.push({id:uid(), monto:a.monto, comercio:a.comercio, tipo:a.tipo, fecha:a.fecha, hora:a.hora, origenes:['extracto'], textos:[a.texto], ejeSug:sugerirEje(a), dup});
     return true;
   }
   const cerca=(f,h)=>f===a.fecha&&(!h||!a.hora)||Math.abs(minutos(f,h)-t)<=15;
@@ -660,6 +661,8 @@ function renderPendientes(){
       <div>${esc(p.comercio||'Sin comercio')}</div>
       <div class="small">${esc(p.tipo)}</div>
       <div style="margin-top:4px">${p.origenes.map(o=>`<span class="chip">${o==='wallet'?'Wallet':(o==='extracto'?'Extracto':'SMS')}</span>`).join('')}</div>
+      ${p.dup?`<div class="small" style="color:var(--bad);margin-top:6px">⚠️ Posible duplicado: ${esc(p.dup)}, mismo valor y mismo día. ¿Es el mismo gasto o son dos?</div>
+        <div style="display:flex;gap:6px;margin-top:6px"><button class="btn peq danger" data-mismo>Es el mismo: descartar</button><button class="btn peq" data-otro>Son dos gastos</button></div>`:''}
       <div class="fila"><select data-eje aria-label="Eje">${D.config.ejes.map(e=>`<option value="${e.id}" ${e.id===p.ejeSug?'selected':''}>${esc(e.nombre)}</option>`).join('')}${p.ejeSug?'':'<option value="" selected>¿A qué eje va?</option>'}</select>
         <button class="btn pri peq" data-ok style="flex:0 0 auto">✓ Confirmar</button></div>
       <div class="acciones" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">
@@ -684,6 +687,8 @@ function renderPendientes(){
       if(meta.saldo===0) pactar(`¡Cumplí la meta “${meta.nombre}”!`);
       guardar(); render(); toast(`Abono de ${fmt(p.monto)} a ${meta.nombre}`);
     });
+    const mismoB=el.querySelector('[data-mismo]'); if(mismoB) mismoB.onclick=()=>{ quitar(); guardar(); render(); toast('Descartado: era el mismo gasto'); };
+    const otroB=el.querySelector('[data-otro]'); if(otroB) otroB.onclick=()=>{ p.dup=''; guardar(); render(); };
     const dos=el.querySelector('[data-dos]');
     if(dos) dos.onclick=()=>{ const o=p.origenes.pop(); p.textos.pop(); D.pendientes.push({...p,id:uid(),origenes:[o],textos:[p.textos[0]||'']}); guardar(); render(); };
     el.querySelector('[data-no]').onclick=()=>{
