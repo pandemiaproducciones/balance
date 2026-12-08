@@ -710,7 +710,11 @@ function renderSueldo(){
   box.innerHTML = (dia>=20 && !reciente && D.config.ingresoMensual) ? `<div class="aviso ok">¿Ya te llegó el sueldo? Si sí, desde hoy todo cuenta para ${nombreMes(sumarMes(mesCal(hoy),1))}.<div class="acciones"><button class="btn peq" id="sueldoSi">Sí, ya llegó</button></div></div>` : '';
   const b=$('sueldoSi'); if(b) b.onclick=()=>{ iniciarCiclo(hoy); guardar(); render(); toast(`Empieza el mes de ${nombreMes(etiquetaCiclo(hoy))}`); };
   const info=$('ciclosInfo');
-  if(info){ const cs=(D.ciclos||[]).slice(-3).reverse(); info.innerHTML=cs.length?'Últimas llegadas del sueldo: '+cs.map(c=>`${c.slice(8,10)}/${c.slice(5,7)} → ${nombreMes(etiquetaCiclo(c))}`).join(' · '):'Aún no hay llegadas del sueldo registradas: por ahora se usan meses de calendario.'; }
+  if(info){
+    const cs=(D.ciclos||[]).slice(-4).reverse();
+    info.innerHTML=cs.length?'Llegadas del sueldo registradas:'+cs.map(c=>`<div style="display:flex;justify-content:space-between;align-items:center;margin-top:4px"><span>${c.slice(8,10)}/${c.slice(5,7)}/${c.slice(0,4)} → cuenta para <b>${nombreMes(etiquetaCiclo(c))}</b></span><button class="btn peq danger" data-quitarciclo="${c}">Quitar</button></div>`).join(''):'Aún no hay llegadas del sueldo registradas: por ahora se usan meses de calendario.';
+    info.querySelectorAll('[data-quitarciclo]').forEach(b=>b.onclick=()=>{ D.ciclos=D.ciclos.filter(x=>x!==b.dataset.quitarciclo); mesVista=mesDe(hoyISO()); guardar(); render(); toast('Fecha quitada'); });
+  }
 }
 function renderPendientes(){
   const box=$('porConfirmar'); if(!box) return;
