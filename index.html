@@ -195,6 +195,12 @@ nav button.act{color:var(--accent);font-weight:600}
       <input id="cCol" inputmode="decimal">
     </div>
     <div class="card">
+      <h2>Pagos automáticos</h2>
+      <p class="small" style="margin:0">Créditos por libranza, débitos automáticos y suscripciones: la app los anota sola cada mes.</p>
+      <div id="recurList"></div>
+      <button class="btn full" id="btnAddRecur">+ Agregar pago automático</button>
+    </div>
+    <div class="card">
       <h2>Tus ejes</h2>
       <p class="small" style="margin:0">El % ideal es lo que pactas para cada eje. Las palabras sirven para que la app reconozca solo a dónde va cada gasto cuando lo dictas.</p>
       <div id="ejesConf"></div>
@@ -694,7 +700,8 @@ function agregarPendiente(it){
   if(gemelo){ gemelo.origenes.push(a.origen); gemelo.textos.push(a.texto); gemelo.avisos=(gemelo.avisos||1)+1; if(!gemelo.comercio||a.origen==='sms') gemelo.comercio=a.comercio||gemelo.comercio; return false; }
   const yaMov=D.movs.find(m=>m.monto===a.monto && m.origen && cerca(m.fecha,m.hora));
   if(yaMov) return false;
-  D.pendientes.push({id:uid(), monto:a.monto, comercio:a.comercio, tipo:a.tipo, fecha:a.fecha, hora:a.hora, origenes:[a.origen], textos:[a.texto], ejeSug:sugerirEje(a)});
+  const auto=D.movs.find(m=>m.auto&&m.monto===a.monto&&mesDe(m.fecha)===mesDe(a.fecha));
+  D.pendientes.push({id:uid(), monto:a.monto, comercio:a.comercio, tipo:a.tipo, fecha:a.fecha, hora:a.hora, origenes:[a.origen], textos:[a.texto], ejeSug:sugerirEje(a), dup:auto?`ya se anotó solo como pago automático “${auto.nota}”`:''});
   return true;
 }
 function sugerirEje(a){
@@ -840,6 +847,97 @@ function avisos(m){
   return out;
 }
 
+/* ---------- pagos automáticos ---------- */
+const TIPOS_REC={libranza:'Crédito por libranza',debito:'Débito automático',suscripcion:'Suscripción'};
+function actualizarRecurrentes(){
+  D.recurrentes=D.recurrentes||[];
+  const hoy=hoyISO(), P=mesDe(hoy), dia=Number(hoy.slice(8,10));
+  let cambio=false;
+  const pad=n=>String(n).padStart(2,'0');
+  for(const r of D.recurrentes){
+    if(!r.activo||r.ultimoMes===P) continue;
+    let m=r.ultimoMes?sumarMes(r.ultimoMes,1):P;
+    while(r.activo&&m<=P){
+      let fecha;
+      if(m<P) fecha=r.tipo==='suscripcion'&&r.dia?`${m}-${pad(Math.min(r.dia,28))}`:`${m}-01`;
+      else {
+        if(r.tipo==='suscripcion'&&r.dia&&dia<r.dia&&mesCal(hoy)===P) break;
+        fecha=r.tipo==='suscripcion'&&r.dia?(mesCal(hoy)===P?`${P}-${pad(Math.min(r.dia,dia))}`:hoy):(inicioCiclo(hoy)||hoy.slice(0,8)+'01');
+      }
+      const meta=r.metaId&&D.metas.find(x=>x.id===r.metaId);
+      if(meta&&meta.saldo>0){ registrarPago(meta,r.monto,'pago',fecha); const mv=D.movs[D.movs.length-1]; mv.nota=r.nombre; mv.auto=r.id; }
+      else D.movs.push({id:uid(),fecha,tipo:'gasto',monto:r.monto,eje:r.eje,nota:r.nombre,imprevisto:false,auto:r.id});
+      r.ultimoMes=m; cambio=true;
+      if(r.cuotas>0){ r.cuotas--; if(r.cuotas===0){ r.activo=false; pactar(`Terminé de pagar “${r.nombre}”: se liberan ${fmt(r.monto)} al mes.`); r.terminado=m; } }
+      m=sumarMes(m,1);
+    }
+  }
+  if(cambio) guardarLocal();
+}
+function renderRecurrentes(){
+  const box=$('recurList'); if(!box) return;
+  const rs=D.recurrentes||[];
+  box.innerHTML=rs.length?rs.map(r=>`<div class="ejeconf"><div style="display:flex;justify-content:space-between;gap:8px"><b>${esc(r.nombre)}</b><span>${fmt(r.monto)}/mes</span></div>
+    <div class="small">${TIPOS_REC[r.tipo]} · ${esc((ejeById(r.eje)||{}).nombre||'')}${r.cuotas>0?` · faltan ${r.cuotas} cuotas`:''}${r.dia?` · el día ${r.dia}`:''}${r.enIngreso?' · ya descontado del ingreso':''}${r.activo?'':' · <b>terminado</b>'}</div>
+    <div class="acciones" style="display:flex;gap:6px;margin-top:6px"><button class="btn peq" data-editrec="${r.id}">Editar o refinanciar</button><button class="btn peq danger" data-delrec="${r.id}">Quitar</button></div></div>`).join(''):'<p class="small">Aún no tienes pagos automáticos.</p>';
+  box.querySelectorAll('[data-editrec]').forEach(b=>b.onclick=()=>modalRecurrente(rs.find(x=>x.id===b.dataset.editrec)));
+  box.querySelectorAll('[data-delrec]').forEach(b=>b.onclick=()=>{
+    const r=rs.find(x=>x.id===b.dataset.delrec);
+    if(!confirm(`¿Quitar “${r.nombre}”? Lo que ya se anotó se queda en Movimientos.`)) return;
+    if(r.enIngreso&&r.activo){ D.config.ingresoMensual-=r.monto; }
+    D.recurrentes=rs.filter(x=>x.id!==r.id); pactar(`Quité el pago automático “${r.nombre}”.`); guardar(); render();
+  });
+}
+function modalRecurrente(r){
+  const nuevo=!r; r=r||{tipo:'libranza',eje:'deudas'};
+  const meta=r.metaId&&D.metas.find(m=>m.id===r.metaId);
+  abrirModal(`<h3>${nuevo?'Nuevo pago automático':'Editar “'+esc(r.nombre)+'”'}</h3>
+    <label for="rcTipo">Tipo</label><select id="rcTipo">${Object.entries(TIPOS_REC).map(([k,v])=>`<option value="${k}" ${r.tipo===k?'selected':''}>${v}</option>`).join('')}</select>
+    <label for="rcNom">Nombre</label><input id="rcNom" value="${esc(r.nombre||'')}" placeholder="Crédito libre inversión, Claude, YouTube Premium…">
+    <label for="rcVal">Valor mensual</label><input id="rcVal" inputmode="numeric" value="${r.monto?r.monto.toLocaleString('es-CO'):''}">
+    <label for="rcEje">Eje</label><select id="rcEje">${D.config.ejes.map(e=>`<option value="${e.id}" ${r.eje===e.id?'selected':''}>${esc(e.nombre)}</option>`).join('')}</select>
+    <div id="rcSusc"><label for="rcDia">Día del mes en que se cobra (opcional)</label><input id="rcDia" inputmode="numeric" value="${r.dia||''}" placeholder="Ej. 15"></div>
+    <div id="rcCred">
+      <label for="rcCuo">Cuotas que faltan, contando la de este mes (opcional)</label><input id="rcCuo" inputmode="numeric" value="${r.cuotas||''}">
+      <label for="rcSal">Saldo de la deuda (opcional)</label><input id="rcSal" inputmode="numeric" value="${meta?meta.saldo.toLocaleString('es-CO'):''}">
+      <label for="rcTas">Tasa E.A. % (opcional)</label><input id="rcTas" inputmode="decimal" value="${meta?String(meta.tasaEA).replace('.',','):''}">
+      <p class="small">Con saldo y tasa, la deuda aparece en Metas y ves cuándo terminas. Si refinancias, cambia aquí el valor, las cuotas, el saldo y la tasa.</p>
+    </div>
+    <div id="rcIng"><label class="check"><input type="checkbox" id="rcEnIng" ${r.enIngreso?'checked':''} ${nuevo?'':'disabled'}> Ya está descontado del ingreso que escribí en Ajustes</label>
+      <p class="small" style="margin-top:4px">Si lo marcas, la app suma este valor a tu ingreso, para que el ingreso sea lo que te pagan antes del descuento y el pago no se cuente doble.</p></div>
+    <p class="small" id="rcErr" style="color:var(--bad)"></p>
+    <button class="btn pri full" id="rcOk">${nuevo?'Agregar':'Guardar cambios'}</button><button class="btn full" id="rcNo">Cancelar</button>`);
+  const ver=()=>{ const t=$('rcTipo').value; $('rcSusc').style.display=t==='suscripcion'?'':'none'; $('rcCred').style.display=t==='suscripcion'?'none':''; $('rcIng').style.display=t==='libranza'?'':'none';
+    if(nuevo){ $('rcEje').value=t==='suscripcion'?'social':'deudas'; } };
+  $('rcTipo').onchange=ver; ver();
+  ['rcVal','rcSal'].forEach(id=>$(id).oninput=()=>{ const n=numDe($(id).value); $(id).value=n?n.toLocaleString('es-CO'):''; });
+  $('rcNo').onclick=cerrarModal;
+  $('rcOk').onclick=()=>{
+    const tipo=$('rcTipo').value, nombre=$('rcNom').value.trim(), monto=numDe($('rcVal').value);
+    if(!nombre||!monto){ $('rcErr').textContent='Escribe el nombre y el valor mensual.'; return; }
+    const cuotas=tipo==='suscripcion'?0:numDe($('rcCuo').value), dia=tipo==='suscripcion'?Math.min(31,numDe($('rcDia').value)):0;
+    const saldo=tipo==='suscripcion'?0:numDe($('rcSal').value), tasa=Number(($('rcTas').value||'').replace(',','.'));
+    const antes=nuevo?null:{monto:r.monto,cuotas:r.cuotas};
+    Object.assign(r,{tipo,nombre,monto,eje:$('rcEje').value,cuotas,dia});
+    if(nuevo){ r.id=uid(); r.activo=true; r.enIngreso=tipo==='libranza'&&$('rcEnIng').checked; D.recurrentes=D.recurrentes||[]; D.recurrentes.push(r);
+      if(r.enIngreso){ D.config.ingresoMensual+=monto; } }
+    else { if(r.enIngreso&&antes&&antes.monto!==monto){ D.config.ingresoMensual+=monto-antes.monto; } if(cuotas>0||tipo==='suscripcion') r.activo=true; }
+    // deuda como meta
+    if(saldo>0&&tasa>=0&&tipo!=='suscripcion'){
+      const P=mesDe(hoyISO());
+      let m=r.metaId&&D.metas.find(x=>x.id===r.metaId);
+      if(!m){ m={id:uid(),nombre:nombre,saldoInicial:saldo,saldo,tasaEA:tasa,creada:hoyISO(),opciones:[],abonos:[],pausas:[],automatica:true}; D.metas.push(m); r.metaId=m.id; }
+      m.nombre=nombre; m.saldo=saldo; m.tasaEA=tasa; m.mesInteres=mesCal(hoyISO());
+      const n=cuotas>0?cuotas:mesesPara(saldo,tasa,monto);
+      m.elegida={meses:isFinite(n)?n:0,cuota:monto,desde:hoyISO(),fin:isFinite(n)?sumarMes(P,n-1+(r.ultimoMes===P?1:0)):P}; m.revisado=P;
+    }
+    pactar(nuevo?`Agregué el pago automático “${nombre}” (${fmt(monto)} al mes${r.enIngreso?', ya descontado del ingreso':''}).`:`Actualicé “${nombre}”: ${fmt(monto)} al mes${cuotas?`, ${cuotas} cuotas`:''}.`);
+    guardar(); cerrarModal(); render();
+    if(nuevo&&r.enIngreso) toast(`Tu ingreso ahora es ${fmt(D.config.ingresoMensual)}: lo que te pagan antes del descuento`);
+  };
+}
+$('btnAddRecur').onclick=()=>modalRecurrente(null);
+
 /* ---------- metas ---------- */
 const tasaMV = ea => Math.pow(1+ea/100,1/12)-1;
 function cuotaPara(saldo, ea, n){ const r=tasaMV(ea); return r===0?saldo/n:saldo*r/(1-Math.pow(1+r,-n)); }
@@ -863,6 +961,7 @@ function actualizarMetas(){
     const activa=meta.pausas.find(x=>!x.cerrada);
     if(activa&&activa.hasta&&P>activa.hasta){ activa.cerrada=true; meta.pausaTerminada=true; meta.revisado=P; cambio=true; }
     // revisión del mes que terminó
+    if(meta.automatica){ meta.revisado=P; continue; }
     if(meta.elegida&&meta.saldo>0&&!meta.decision&&!meta.pausaTerminada&&meta.revisado!==P){
       if(mesDe(meta.elegida.desde)<=Q && !pausadaEn(meta,Q)){
         const pagado=pagadoMes(meta,Q), c=meta.elegida.cuota;
@@ -898,6 +997,7 @@ function renderMetas(){
       <div class="small">${Math.round(prog*100)}% pagado</div>`;
     if(meta.saldo<=0){ html+=`<div class="aviso ok" style="margin-top:10px">¡Meta cumplida! Se liberó ${fmt(meta.elegida?meta.elegida.cuota:0)} al mes. Ve a Ajustes y decide a qué eje pasa esa plata.</div>`; }
     else{
+      if(meta.automatica){ const r=(D.recurrentes||[]).find(x=>x.metaId===meta.id); html+=`<div class="escenario elegido" style="margin-top:10px"><b>Se paga sola: ${fmt(meta.elegida.cuota)} al mes</b><br><span class="small">${r?TIPOS_REC[r.tipo]:'Pago automático'} · último pago en ${nombreMes(meta.elegida.fin)}. Para refinanciar, edítalo en Ajustes → Pagos automáticos.</span></div>`; html+=`</div>`; box.insertAdjacentHTML('beforeend',html); return; }
       // decisión pendiente por no pagar lo pactado
       if(meta.decision){
         const d=meta.decision, c=meta.elegida.cuota;
@@ -1009,7 +1109,9 @@ function renderMetas(){
 /* ---------- render principal ---------- */
 let chart=null;
 function render(){
-  D.pendientes=D.pendientes||[];D.config.comercios=D.config.comercios||{};D.config.ignorar=D.config.ignorar||[];D.ciclos=D.ciclos||[];
+  D.pendientes=D.pendientes||[];D.config.comercios=D.config.comercios||{};D.config.ignorar=D.config.ignorar||[];D.ciclos=D.ciclos||[];D.recurrentes=D.recurrentes||[];
+  actualizarRecurrentes();
+  actualizarMetas();
   $('mesTxt').textContent=nombreMes(mesVista);
   const m=mesVista, ing=ingresosMes(m), gas=gastoTotal(m);
   $('sIng').textContent=fmt(ing); $('sGas').textContent=fmt(gas);
@@ -1017,7 +1119,6 @@ function render(){
   $('sDis').textContent=fmt(disp); $('sDis').style.color=disp<0?'var(--bad)':'';
   $('sCol').textContent=fmt(colchonRestante(m));
 
-  actualizarMetas();
   const av=avisos(m);
   $('avisos').innerHTML=av.map(a=>`<div class="aviso ${a.c}">${a.t}${a.ac?`<div class="acciones">${a.ac.map(x=>`<button class="btn peq" data-ir="${x[1]}">${x[0]}</button>`).join('')}</div>`:''}</div>`).join('');
   $('avisos').querySelectorAll('[data-ir]').forEach(b=>b.onclick=()=>ir(b.dataset.ir));
@@ -1042,7 +1143,7 @@ function render(){
   const lista=D.movs.filter(x=>mesDe(x.fecha)===m).sort((a,b)=>b.fecha.localeCompare(a.fecha));
   $('movsLista').innerHTML=lista.length?lista.map(x=>{
     const e=ejeById(x.eje);
-    return `<div class="mov"><div><div>${esc(x.nota||(x.tipo==='ingreso'?'Ingreso extra':'Gasto'))}${x.imprevisto?'<span class="tag">imprevisto</span>':''}${x.conAhorro?'<span class="tag">con ahorro</span>':''}</div>
+    return `<div class="mov"><div><div>${esc(x.nota||(x.tipo==='ingreso'?'Ingreso extra':'Gasto'))}${x.imprevisto?'<span class="tag">imprevisto</span>':''}${x.conAhorro?'<span class="tag">con ahorro</span>':''}${x.auto?'<span class="tag">automático</span>':''}</div>
       <div class="d">${x.fecha} · ${x.tipo==='ingreso'?'Ingreso':(e?esc(e.nombre):'Sin eje')}</div></div>
       <div style="text-align:right"><div class="m" style="color:${x.tipo==='ingreso'?'var(--ok)':'inherit'}">${x.tipo==='ingreso'?'+':''}${fmt(x.monto)}</div>
       <button class="btn peq" data-borrar="${x.id}" style="margin-top:4px">Borrar</button></div></div>`;
@@ -1051,6 +1152,7 @@ function render(){
     if(confirm('¿Borrar este movimiento?')){ D.movs=D.movs.filter(x=>x.id!==b.dataset.borrar); guardar(); render(); }
   });
 
+  renderRecurrentes();
   renderSueldo();
   renderPendientes();
   renderMetas();
