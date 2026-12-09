@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Balance">
 <meta name="theme-color" content="#1f6f5c">
@@ -52,7 +52,8 @@ textarea{min-height:70px;resize:vertical}
 .fila{display:flex;gap:8px;align-items:center}
 .fila>*{flex:1}
 .check{display:flex;align-items:center;gap:8px;margin-top:12px;font-size:15px;color:var(--ink)}
-.check input{width:22px;height:22px}
+.check input{width:24px;height:24px;min-width:24px;padding:0;margin:0;flex-shrink:0;accent-color:var(--pri,#2f7d5b)}
+html,body{touch-action:manipulation}
 button.btn{border:1px solid var(--line);background:var(--card);color:var(--ink);padding:10px 14px;border-radius:10px;font-size:15px;cursor:pointer;font-family:inherit}
 button.btn.pri{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
 button.btn.peq{padding:6px 10px;font-size:13px}
@@ -1005,7 +1006,7 @@ function modalRecurrente(r){
       <label for="rcTas">Tasa E.A. % (opcional)</label><input id="rcTas" inputmode="decimal" value="${meta?String(meta.tasaEA).replace('.',','):''}">
       <p class="small">Con saldo y tasa, la deuda aparece en Metas y ves cuándo terminas. Si refinancias, cambia aquí el valor, las cuotas, el saldo y la tasa.</p>
     </div>
-    <div id="rcIng"><label class="check"><input type="checkbox" id="rcEnIng" ${r.enIngreso?'checked':''} ${nuevo?'':'disabled'}> Ya está descontado del ingreso que escribí en Ajustes</label>
+    <div id="rcIng"><label class="check"><input type="checkbox" id="rcEnIng" ${r.enIngreso?'checked':''}> Ya está descontado del ingreso que escribí en Ajustes</label>
       <p class="small" style="margin-top:4px">Si lo marcas, la app suma este valor a tu ingreso, para que el ingreso sea lo que te pagan antes del descuento y el pago no se cuente doble.</p></div>
     <p class="small" id="rcErr" style="color:var(--bad)"></p>
     <button class="btn pri full" id="rcOk">${nuevo?'Agregar':'Guardar cambios'}</button><button class="btn full" id="rcNo">Cancelar</button>`);
@@ -1023,7 +1024,11 @@ function modalRecurrente(r){
     Object.assign(r,{tipo,nombre,monto,eje:$('rcEje').value,cuotas,dia});
     if(nuevo){ r.id=uid(); r.activo=true; r.enIngreso=tipo==='libranza'&&$('rcEnIng').checked; D.recurrentes=D.recurrentes||[]; D.recurrentes.push(r);
       if(r.enIngreso){ D.config.ingresoMensual+=monto; } }
-    else { if(r.enIngreso&&antes&&antes.monto!==monto){ D.config.ingresoMensual+=monto-antes.monto; } if(cuotas>0||tipo==='suscripcion') r.activo=true; }
+    else { const ya=tipo==='libranza'&&$('rcEnIng').checked;
+      if(ya&&!r.enIngreso){ D.config.ingresoMensual+=monto; }
+      else if(!ya&&r.enIngreso){ D.config.ingresoMensual=Math.max(0,D.config.ingresoMensual-antes.monto); }
+      else if(ya&&antes.monto!==monto){ D.config.ingresoMensual+=monto-antes.monto; }
+      r.enIngreso=ya; if(cuotas>0||tipo==='suscripcion') r.activo=true; }
     // deuda como meta
     if(saldo>0&&tasa>=0&&tipo!=='suscripcion'){
       const P=mesDe(hoyISO());
@@ -1035,7 +1040,7 @@ function modalRecurrente(r){
     }
     pactar(nuevo?`Agregué el pago automático “${nombre}” (${fmt(monto)} al mes${r.enIngreso?', ya descontado del ingreso':''}).`:`Actualicé “${nombre}”: ${fmt(monto)} al mes${cuotas?`, ${cuotas} cuotas`:''}.`);
     guardar(); cerrarModal(); render();
-    if(nuevo&&r.enIngreso) toast(`Tu ingreso ahora es ${fmt(D.config.ingresoMensual)}: lo que te pagan antes del descuento`);
+    if(r.enIngreso) toast(`Tu ingreso ahora es ${fmt(D.config.ingresoMensual)}: lo que te pagan antes del descuento`);
   };
 }
 $('btnAddRecur').onclick=()=>modalRecurrente(null);
