@@ -177,6 +177,12 @@ nav button.act{color:var(--accent);font-weight:600}
       <button class="btn pri full" id="btnMeta">Ver opciones</button>
     </div>
     <div class="card">
+      <h2>Préstamos</h2>
+      <p class="small" style="margin:0">Plata que prestaste o que te prestaron amigos o familia. No cuenta en tus ejes, pero sí en tu disponible.</p>
+      <div id="prestamosLista"></div>
+      <div class="fila" style="margin-top:10px"><button class="btn" id="btnPreste">+ Presté plata</button><button class="btn" id="btnMePrestaron">+ Me prestaron</button></div>
+    </div>
+    <div class="card">
       <h2>Lo que has pactado</h2>
       <div id="pactosLista"></div>
     </div>
@@ -535,7 +541,16 @@ function ingresosMes(m){
 function gastoEje(m,eje){ return D.movs.filter(x=>x.tipo==='gasto'&&x.eje===eje&&mesDe(x.fecha)===m).reduce((s,x)=>s+x.monto,0); }
 function gastoTotal(m){ return D.movs.filter(x=>x.tipo==='gasto'&&mesDe(x.fecha)===m).reduce((s,x)=>s+x.monto,0); }
 function ahorroUsado(m){ return D.movs.filter(x=>x.tipo==='gasto'&&mesDe(x.fecha)===m).reduce((s,x)=>s+(x.conAhorro||0),0); }
-function disponibleMes(m){ return ingresosMes(m) - gastoTotal(m) + ahorroUsado(m); }
+function prestamosNetoMes(m){
+  let n=0;
+  for(const p of (D.prestamos||[])){
+    const sg=p.tipo==='meDeben'?1:-1;
+    if(mesDe(p.fecha)===m) n+=sg*p.monto;
+    for(const a of p.abonos) if(mesDe(a.fecha)===m) n-=sg*a.monto;
+  }
+  return n;
+}
+function disponibleMes(m){ return ingresosMes(m) - gastoTotal(m) + ahorroUsado(m) - prestamosNetoMes(m); }
 function ajusteEje(m,eje){ return D.ajustes.filter(a=>a.mes===m&&a.eje===eje).reduce((s,a)=>s+a.delta,0); }
 function presupuesto(m,eje){ const e=ejeById(eje); return (e?e.ideal:0)/100*ingresosMes(m) + ajusteEje(m,eje); }
 function colchonMes(m){ return D.config.colchonPct/100*ingresosMes(m); }
@@ -742,6 +757,7 @@ function renderPendientes(){
         <button class="btn pri peq" data-ok style="flex:0 0 auto">✓ Confirmar</button></div>
       <div class="acciones" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">
         ${metas.map(m=>`<button class="btn peq" data-meta="${m.id}">Abono a ${esc(m.nombre)}</button>`).join('')}
+        <button class="btn peq" data-prest>Fue un préstamo</button>
         ${p.origenes.length>1?'<button class="btn peq" data-dos>Son dos compras</button>':''}
         <button class="btn peq danger" data-no>✗ No es un gasto</button>
       </div></div>`).join('')+`</div>`;
@@ -754,6 +770,7 @@ function renderPendientes(){
       quitar();
       registrar({fecha:p.fecha,hora:p.hora,tipo:'gasto',monto:p.monto,eje,nota:p.comercio?p.comercio.replace(/\b(S\.?A\.?S\.?|LTDA)\b\.?/gi,'').trim():p.tipo,imprevisto:false,origen:p.origenes.join('+')},false);
     };
+    el.querySelector('[data-prest]').onclick=()=>modalPrestamo('meDeben',{monto:p.monto,fecha:p.fecha,nota:p.comercio&&!/^app/i.test(p.comercio)?p.comercio:'',alGuardar:quitar});
     el.querySelectorAll('[data-meta]').forEach(b=>b.onclick=()=>{
       const meta=D.metas.find(m=>m.id===b.dataset.meta);
       abrirModal(`<h3>Pago de ${fmt(p.monto)} a ${esc(meta.nombre)}</h3><p class="small">¿Fue el pago mínimo o un abono extra?</p>
@@ -841,6 +858,15 @@ function avisos(m){
       out.push({c:'bad',t:`“${esc(norm(x.nota).split(' ')[0]||'Este gasto')}” ya no es imprevisto: van ${grupos[k].length} veces en 3 meses. ¿Lo sumamos a lo pactado en ${esc(e?e.nombre:'su eje')}?`,ac:[['Ajustar el %','ajustes']]});
     }
   }
+  const abiertos=(D.prestamos||[]).filter(p=>p.estado==='abierto');
+  const hoyP=hoyISO();
+  for(const p of abiertos){
+    const pend=pendientePrest(p), d=diasDesde(p.fecha);
+    if(p.tipo==='meDeben'&&((p.fechaPago&&p.fechaPago<hoyP)||(!p.fechaPago&&d>=30))) out.push({c:'warn',t:`${esc(p.persona)} te debe ${fmt(pend)} desde hace ${d} días${p.fechaPago?` (quedó de pagarte el ${fCorta2(p.fechaPago)})`:''}.`,ac:[['Ver préstamos','metas']]});
+    if(p.tipo==='yoDebo'&&p.fechaPago&&diasDesde(p.fechaPago)>=-7) out.push({c:'warn',t:`Te comprometiste a pagarle ${fmt(pend)} a ${esc(p.persona)} el ${fCorta2(p.fechaPago)}.`,ac:[['Ver préstamos','metas']]});
+  }
+  const tMe=abiertos.filter(p=>p.tipo==='meDeben').reduce((s,p)=>s+pendientePrest(p),0);
+  if(tMe>0&&!out.some(o=>/te debe/.test(o.t))) out.push({c:'ok',t:`Te deben ${fmt(tMe)} en préstamos.`,ac:[['Ver préstamos','metas']]});
   for(const meta of D.metas){
     if(meta.decision) out.push({c:'warn',t:`En ${nombreMes(meta.decision.mes)} le pagaste ${fmt(meta.decision.pagado)} a “${esc(meta.nombre)}” de ${fmt(meta.elegida.cuota)} pactados. Escoge cómo seguir.`,ac:[['Ver la meta','metas']]});
     else if(meta.pausaTerminada) out.push({c:'ok',t:`Terminó la pausa de “${esc(meta.nombre)}”. Escoge con qué camino retomas.`,ac:[['Ver la meta','metas']]});
@@ -848,6 +874,80 @@ function avisos(m){
   void ant2; void pAnt;
   return out;
 }
+
+/* ---------- préstamos ---------- */
+const pendientePrest = p => Math.max(0, p.monto - p.abonos.reduce((s,a)=>s+a.monto,0));
+const diasDesde = f => Math.floor((new Date(hoyISO())-new Date(f.slice(0,10)))/86400000);
+const fCorta2 = f => f.slice(8,10)+'/'+f.slice(5,7);
+function crearPrestamo(tipo, persona, monto, fecha, fechaPago, nota){
+  const p={id:uid(),tipo,persona:persona.trim().replace(/^\w/,c=>c.toUpperCase()),monto,fecha:fecha||hoyISO(),fechaPago:fechaPago||'',nota:nota||'',abonos:[],estado:'abierto'};
+  D.prestamos.push(p);
+  pactar(tipo==='meDeben'?`Le presté ${fmt(monto)} a ${p.persona}.`:`${p.persona} me prestó ${fmt(monto)}.`);
+  return p;
+}
+function abonarPrestamo(p, monto, fecha){
+  const m=Math.min(monto,pendientePrest(p)); if(m<=0) return 0;
+  p.abonos.push({fecha:fecha||hoyISO(),monto:m});
+  if(pendientePrest(p)===0){ p.estado='pagado'; pactar(p.tipo==='meDeben'?`${p.persona} me terminó de pagar ${fmt(p.monto)}.`:`Le terminé de pagar ${fmt(p.monto)} a ${p.persona}.`); }
+  return m;
+}
+function buscarPrestamo(tipo, persona){
+  const n=norm(persona); const ab=D.prestamos.filter(p=>p.tipo===tipo&&p.estado==='abierto');
+  return ab.find(p=>norm(p.persona)===n)||ab.find(p=>norm(p.persona).includes(n)||n.includes(norm(p.persona)));
+}
+function modalPrestamo(tipo, datos){
+  datos=datos||{};
+  abrirModal(`<h3>${tipo==='meDeben'?'Presté plata':'Me prestaron plata'}</h3>
+    <label for="prPer">${tipo==='meDeben'?'¿A quién?':'¿Quién te prestó?'}</label><input id="prPer" value="${esc(datos.persona||'')}" autocomplete="off">
+    <label for="prVal">Valor</label><input id="prVal" inputmode="numeric" value="${datos.monto?datos.monto.toLocaleString('es-CO'):''}">
+    <div class="fila"><div><label for="prFec">Fecha</label><input type="date" id="prFec" value="${datos.fecha||hoyISO()}"></div>
+      <div><label for="prPago">${tipo==='meDeben'?'Quedó de pagar (opcional)':'Debo pagar (opcional)'}</label><input type="date" id="prPago"></div></div>
+    <label for="prNota">Nota (opcional)</label><input id="prNota" value="${esc(datos.nota||'')}">
+    <p class="small" id="prErr" style="color:var(--bad)"></p>
+    <button class="btn pri full" id="prOk">Guardar</button><button class="btn full" id="prNo">Cancelar</button>`);
+  $('prVal').oninput=()=>{ const n=numDe($('prVal').value); $('prVal').value=n?n.toLocaleString('es-CO'):''; };
+  $('prNo').onclick=cerrarModal;
+  $('prOk').onclick=()=>{
+    const per=$('prPer').value.trim(), v=numDe($('prVal').value);
+    if(!per||!v){ $('prErr').textContent='Escribe la persona y el valor.'; return; }
+    crearPrestamo(tipo,per,v,$('prFec').value,$('prPago').value,$('prNota').value.trim());
+    if(datos.alGuardar) datos.alGuardar();
+    guardar(); cerrarModal(); render(); toast(tipo==='meDeben'?`Anotado: ${per} te debe ${fmt(v)}`:`Anotado: le debes ${fmt(v)} a ${per}`);
+  };
+}
+function renderPrestamos(){
+  const box=$('prestamosLista'); if(!box) return;
+  const ps=(D.prestamos||[]).filter(p=>p.estado==='abierto');
+  const tot=t=>ps.filter(p=>p.tipo===t).reduce((s,p)=>s+pendientePrest(p),0);
+  const item=p=>{
+    const pend=pendientePrest(p), d=diasDesde(p.fecha);
+    return `<div class="ejeconf"><div style="display:flex;justify-content:space-between;gap:8px"><b>${esc(p.persona)}</b><b>${fmt(pend)}</b></div>
+      <div class="small">Desde el ${fCorta2(p.fecha)} (hace ${d} ${d===1?'día':'días'})${p.monto!==pend?` · de ${fmt(p.monto)}`:''}${p.fechaPago?` · ${p.tipo==='meDeben'?'quedó de pagar':'pagar'} el ${fCorta2(p.fechaPago)}`:''}${p.nota?' · '+esc(p.nota):''}</div>
+      <div class="fila" style="margin-top:6px"><input id="pa-${p.id}" inputmode="numeric" placeholder="${p.tipo==='meDeben'?'Te pagó…':'Le pagaste…'}"><button class="btn peq pri" data-pagopr="${p.id}" style="flex:0 0 auto">Registrar pago</button></div>
+      <div class="acciones" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px">
+        <button class="btn peq" data-todopr="${p.id}">${p.tipo==='meDeben'?'Me pagó todo':'Le pagué todo'}</button>
+        ${p.tipo==='meDeben'?`<button class="btn peq danger" data-perdidopr="${p.id}">No va a volver</button>`:''}
+        <button class="btn peq danger" data-borrarpr="${p.id}">Borrar</button></div></div>`;
+  };
+  const md=ps.filter(p=>p.tipo==='meDeben'), yd=ps.filter(p=>p.tipo==='yoDebo');
+  box.innerHTML=(md.length?`<p style="margin:10px 0 0"><b>Me deben: ${fmt(tot('meDeben'))}</b></p>`+md.map(item).join(''):'')+(yd.length?`<p style="margin:10px 0 0"><b>Yo debo: ${fmt(tot('yoDebo'))}</b></p>`+yd.map(item).join(''):'')+(!ps.length?'<p class="small">No hay préstamos pendientes.</p>':'');
+  const P=id=>D.prestamos.find(x=>x.id===id);
+  box.querySelectorAll('[data-pagopr]').forEach(b=>b.onclick=()=>{ const p=P(b.dataset.pagopr), v=numDe($('pa-'+p.id).value); if(!v){ toast('Escribe el valor'); return; } const r=abonarPrestamo(p,v); guardar(); render(); toast(`Pago de ${fmt(r)} anotado${p.estado==='pagado'?': ¡quedó a paz y salvo!':''}`); });
+  box.querySelectorAll('[data-todopr]').forEach(b=>b.onclick=()=>{ const p=P(b.dataset.todopr); abonarPrestamo(p,pendientePrest(p)); guardar(); render(); toast('¡Quedó a paz y salvo!'); });
+  box.querySelectorAll('[data-borrarpr]').forEach(b=>b.onclick=()=>{ if(!confirm('¿Borrar este préstamo? Úsalo solo si lo anotaste por error.')) return; D.prestamos=D.prestamos.filter(x=>x.id!==b.dataset.borrarpr); guardar(); render(); });
+  box.querySelectorAll('[data-perdidopr]').forEach(b=>b.onclick=()=>{
+    const p=P(b.dataset.perdidopr), pend=pendientePrest(p);
+    abrirModal(`<h3>${esc(p.persona)} no va a pagar</h3><p class="small">Siendo honestos, esos ${fmt(pend)} se volvieron un gasto, casi un regalo. Lo paso a un eje para que tu figura refleje la realidad. ¿A cuál?</p>
+      <select id="pdEje">${D.config.ejes.map(e=>`<option value="${e.id}" ${e.id==='social'?'selected':''}>${esc(e.nombre)}</option>`).join('')}</select>
+      <button class="btn pri full" id="pdOk">Pasarlo a gasto</button><button class="btn full" id="pdNo">Cancelar</button>`);
+    $('pdNo').onclick=cerrarModal;
+    $('pdOk').onclick=()=>{ p.abonos.push({fecha:hoyISO(),monto:pend,perdonado:true}); p.estado='perdido';
+      D.movs.push({id:uid(),fecha:hoyISO(),tipo:'gasto',monto:pend,eje:$('pdEje').value,nota:'Préstamo a '+p.persona+' que no volvió',imprevisto:false});
+      pactar(`Di por perdido el préstamo a ${p.persona} (${fmt(pend)}).`); guardar(); cerrarModal(); render(); };
+  });
+}
+$('btnPreste').onclick=()=>modalPrestamo('meDeben');
+$('btnMePrestaron').onclick=()=>modalPrestamo('yoDebo');
 
 /* ---------- pagos automáticos ---------- */
 const TIPOS_REC={libranza:'Crédito por libranza',debito:'Débito automático',suscripcion:'Suscripción'};
@@ -1111,7 +1211,7 @@ function renderMetas(){
 /* ---------- render principal ---------- */
 let chart=null;
 function render(){
-  D.pendientes=D.pendientes||[];D.config.comercios=D.config.comercios||{};D.config.ignorar=D.config.ignorar||[];D.ciclos=D.ciclos||[];D.recurrentes=D.recurrentes||[];
+  D.pendientes=D.pendientes||[];D.config.comercios=D.config.comercios||{};D.config.ignorar=D.config.ignorar||[];D.ciclos=D.ciclos||[];D.recurrentes=D.recurrentes||[];D.prestamos=D.prestamos||[];
   actualizarRecurrentes();
   actualizarMetas();
   $('mesTxt').textContent=nombreMes(mesVista);
@@ -1155,6 +1255,7 @@ function render(){
   });
 
   renderRecurrentes();
+  renderPrestamos();
   renderSueldo();
   renderPendientes();
   renderMetas();
@@ -1243,6 +1344,7 @@ $('btnResumen').onclick=()=>{
   D.config.ejes.forEach(e=>{ const g=gastoEje(m,e.id); t+=`- ${e.nombre}: ${fmt(g)} / ${fmt(presupuesto(m,e.id))} / ${pct(ing?g/ing*100:0)} vs ${pct(e.ideal)}\n`; });
   const imp=D.movs.filter(x=>x.imprevisto&&mesDe(x.fecha)===m);
   t+=`\nImprevistos (${imp.length}): `+(imp.map(x=>`${x.nota} ${fmt(x.monto)}`).join('; ')||'ninguno')+'\n';
+  (D.prestamos||[]).filter(p=>p.estado==='abierto').forEach(p=>{ t+=`\n${p.tipo==='meDeben'?'Me debe':'Le debo a'} ${p.persona}: ${fmt(pendientePrest(p))} (desde ${p.fecha})`; });
   D.metas.forEach(me=>{ t+=`\nMeta “${me.nombre}”: saldo ${fmt(me.saldo)}${me.elegida?`, pacto ${me.elegida.meses} meses a ${fmt(me.elegida.cuota)}`:', sin pacto'}`; });
   t+=`\n\nMovimientos:\n`+D.movs.filter(x=>mesDe(x.fecha)===m).map(x=>`${x.fecha} | ${x.tipo} | ${fmt(x.monto)} | ${(ejeById(x.eje)||{}).nombre||'-'} | ${x.nota}${x.imprevisto?' | imprevisto':''}`).join('\n');
   const copiar=()=>{ toast('Resumen copiado. Pégalo en el chat con Claude.'); };
@@ -1279,7 +1381,7 @@ function aprender(palabra, ejeId){
   return ` Aprendí que “${esc(p)}” va a ${esc(e.nombre)}.`;
 }
 function ayuda(){
-  responder(`Puedo ayudarte con esto:<br>• <b>Anotar</b>: “peaje 12.500”, “almuerzo 25 mil imprevisto”, “ingreso 300 mil”<br>• <b>Consultar</b>: “¿cómo voy?”, “¿cuánto me queda en transporte?”<br>• <b>Preguntar antes de gastar</b>: “¿me da para un concierto de 150 mil?”<br>• <b>Abonar a una meta</b>: “abona 500 mil a Nu”<br>• <b>Configurar</b>: “sube vida social a 15%”, “crea un eje Mascotas con 5%”, “quita el eje Mascotas”`);
+  responder(`Puedo ayudarte con esto:<br>• <b>Anotar</b>: “peaje 12.500”, “almuerzo 25 mil imprevisto”, “ingreso 300 mil”<br>• <b>Consultar</b>: “¿cómo voy?”, “¿cuánto me queda en transporte?”<br>• <b>Preguntar antes de gastar</b>: “¿me da para un concierto de 150 mil?”<br>• <b>Abonar a una meta</b>: “abona 500 mil a Nu”<br>• <b>Préstamos</b>: “le presté 200 mil a Juan”, “Juan me pagó 100 mil”, “Pedro me prestó 300 mil”, “le pagué 100 mil a Pedro”, “¿quién me debe?”<br>• <b>Configurar</b>: “sube vida social a 15%”, “crea un eje Mascotas con 5%”, “quita el eje Mascotas”`);
 }
 function resumenMes(){
   const m=mesDe(hoyISO()), ing=ingresosMes(m), gas=gastoTotal(m);
@@ -1356,6 +1458,12 @@ function procesar(texto, auto, fechaDada){
       return responder(meta.saldo===0?`¡Meta cumplida! “${esc(meta.nombre)}” quedó en cero.`:`${tipo==='minimo'?'Pago mínimo':'Abono extra'} de ${fmt(monto)} a “${esc(meta.nombre)}”. Saldo: ${fmt(meta.saldo)}.${meta.elegida?` Tu pacto es ${fmt(meta.elegida.cuota)} al mes.`:''}`);
     }
   }
+  if((m=n.match(/^(?:le )?preste\s+(.+?)\s+a\s+(.+)$/))){ const {monto}=extraerMonto(m[1]); if(monto){ const p=crearPrestamo('meDeben',m[2],monto,F); guardar(); render(); return responder(`Anotado: ${esc(p.persona)} te debe ${fmt(monto)}. Lo ves en Metas → Préstamos.`); } }
+  if((m=n.match(/^(?:le )?preste a\s+(.+?)\s+(\$?\s*\d.*|un .*|medio .*)$/))){ const {monto}=extraerMonto(m[2]); if(monto){ const p=crearPrestamo('meDeben',m[1],monto,F); guardar(); render(); return responder(`Anotado: ${esc(p.persona)} te debe ${fmt(monto)}.`); } }
+  if((m=n.match(/^(.+?)\s+me (?:presto|prestaron)\s+(.+)$/))||(m=n.match(/^me presto\s+(\D+?)\s+(.+)$/))){ const {monto}=extraerMonto(m[2]); if(monto){ const p=crearPrestamo('yoDebo',m[1],monto,F); guardar(); render(); return responder(`Anotado: le debes ${fmt(monto)} a ${esc(p.persona)}.`); } }
+  if((m=n.match(/^(.+?)\s+me (?:pago|devolvio|abono|consigno)\s+(.+)$/))){ const {monto}=extraerMonto(m[2]); const p=buscarPrestamo('meDeben',m[1]); if(monto&&p){ const r=abonarPrestamo(p,monto,F); guardar(); render(); return responder(`Anotado: ${esc(p.persona)} te pagó ${fmt(r)}. ${p.estado==='pagado'?'¡Quedó a paz y salvo!':`Todavía te debe ${fmt(pendientePrest(p))}.`}`); } }
+  if((m=n.match(/^le (?:pague|devolvi|abone|consigne)\s+(.+?)\s+a\s+(.+)$/))){ const {monto}=extraerMonto(m[1]); const p=buscarPrestamo('yoDebo',m[2]); if(monto&&p){ const r=abonarPrestamo(p,monto,F); guardar(); render(); return responder(`Anotado: le pagaste ${fmt(r)} a ${esc(p.persona)}. ${p.estado==='pagado'?'¡Quedaste a paz y salvo!':`Todavía le debes ${fmt(pendientePrest(p))}.`}`); } }
+  if(/(quien|quienes) me debe|cuanto me deben/.test(n)){ const ab=(D.prestamos||[]).filter(p=>p.estado==='abierto'&&p.tipo==='meDeben'); return responder(ab.length?'Te deben: '+ab.map(p=>`${esc(p.persona)} ${fmt(pendientePrest(p))}`).join(', ')+'.':'Nadie te debe plata en este momento.'); }
   const esConsulta=/^(me da|me alcanza|alcanza|puedo|podria|deberia|me sirve)\b/.test(n);
   const r=interpretar(texto);
   if(esConsulta){
