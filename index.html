@@ -369,7 +369,7 @@ async function bajar(){
 async function procesarBandeja(items){
   const avisosAuto=items.filter(it=>/^\s*(SMS|WALLET|EXTRACTO)\s*:/i.test(it.texto));
   const dictados=items.filter(it=>!/^\s*(SMS|WALLET|EXTRACTO)\s*:/i.test(it.texto));
-  let nuevos=0; sueldoDetectado=null; for(const it of avisosAuto) if(agregarPendiente(it)) nuevos++;
+  let nuevos=0; sueldoDetectado=null; for(const it of avisosAuto){ if(agregarPendiente(it)) nuevos++; D.avisosLog=[{f:it.fecha||hoyISO(),t:it.texto.replace(/^\s*(SMS|WALLET|EXTRACTO)\s*:\s*/i,'').slice(0,140),r:motivoAviso}].concat(D.avisosLog||[]).slice(0,15); }
   if(sueldoDetectado) toast(`Llegó tu sueldo: empieza el mes de ${nombreMes(etiquetaCiclo(sueldoDetectado))}`);
   if(avisosAuto.length){ guardar(); render(); if(nuevos) toast(`${nuevos} ${nuevos===1?'compra':'compras'} por confirmar`); }
   if(dictados.length){
@@ -505,6 +505,7 @@ function pintarConexion(){
       <button class="btn full" id="cxProbar">Probar conexión</button>
       <button class="btn full" id="cxSiri">Configurar Siri</button>
       <button class="btn full" id="cxAuto">Automatizar compras (SMS del banco)</button>
+      <button class="btn full" id="cxLog">Últimos mensajes recibidos</button>
       <button class="btn full" id="cxClave">Cambiar contraseña</button>
       <button class="btn full danger" id="cxSalir">Desconectar este dispositivo</button>`;
     $('cxProbar').onclick=async()=>{
@@ -513,7 +514,7 @@ function pintarConexion(){
       try{ const r=await api('leer'); res.push('Envío: '+(r.ok?'OK':'responde con error: '+r.error)); }catch(e){ res.push('Envío: FALLA ('+e.message+')'); }
       estadoNube(res.join(' · ')); if(res.every(x=>/OK/.test(x))) bajar();
     };
-    $('cxSiri').onclick=modalSiri; $('cxAuto').onclick=modalAuto; $('cxClave').onclick=modalCambiarClave;
+    $('cxLog').onclick=modalLog; $('cxSiri').onclick=modalSiri; $('cxAuto').onclick=modalAuto; $('cxClave').onclick=modalCambiarClave;
     $('cxSalir').onclick=()=>{ if(confirm('¿Desconectar este dispositivo? Tus datos siguen guardados y cifrados en la nube.')){ NUBE=null; LLAVE=null; try{ localStorage.removeItem('balance_nube2'); localStorage.removeItem('balance_llave'); }catch(e){} estadoNube(''); pintarConexion(); } };
   } else {
     box.innerHTML=`<p class="small" style="margin:0">Pide tu link de conexión a quien administra Balance y ábrelo en este dispositivo. También puedes pegarlo aquí:</p>
@@ -521,6 +522,14 @@ function pintarConexion(){
       <button class="btn pri full" id="cxConectar">Conectar</button>`;
     $('cxConectar').onclick=()=>{ const v=$('cxLink').value.trim(); const m=v.match(/[?&]conectar=([^&\s]+)/); if(!m){ toast('Ese no parece un link de Balance'); return; } conectarCon(m[1]); };
   }
+}
+function modalLog(){
+  const L=D.avisosLog||[];
+  abrirModal(`<h3>Últimos mensajes recibidos</h3>
+    <p class="small">Lo que le llegó a Balance desde los SMS y qué hizo con cada uno.</p>
+    ${L.length?L.map(x=>`<div class="item" style="padding:8px 0;border-bottom:1px solid var(--line)"><div class="small">${esc(String(x.f).replace('T',' ').slice(0,16))}</div><div>${esc(x.t)}</div><div class="small"><b>${esc(x.r)}</b></div></div>`).join(''):'<p>Todavía no ha llegado ningún mensaje. Si te llegó un SMS del banco y no aparece aquí, la automatización del iPhone no lo envió.</p>'}
+    <button class="btn full" id="lgNo" style="margin-top:12px">Cerrar</button>`);
+  $('lgNo').onclick=cerrarModal;
 }
 function conectarCon(codigo){
   let o; try{ o=JSON.parse(TD.decode(deB64(codigo.replace(/-/g,'+').replace(/_/g,'/')+'==='.slice((codigo.length+3)%4)))); }catch(e){ toast('El link de conexión está incompleto'); return; }
@@ -696,12 +705,14 @@ function parsearAviso(texto, fechaBandeja){
 function claveTipo(a){ return normCom(a.tipo.replace(/·.*$/,'')); }
 function esIgnorado(a){ const k=claveTipo(a); return D.config.ignorar.some(x=>x&&k.includes(x)); }
 const minutos = (f,h) => { const [a,b]=(h||'00:00').split(':').map(Number); return new Date(f+'T00:00:00').getTime()/60000 + a*60 + b; };
+let motivoAviso='';
 function agregarPendiente(it){
   const a=parsearAviso(it.texto, it.fecha);
-  if(!a.monto) return false;
-  if(a.origen==='sms' && /n[oó]mina/i.test(a.texto)){ if(iniciarCiclo(a.fecha)) sueldoDetectado=a.fecha; return false; }
-  if(/bolsillo a cuenta|cuenta a bolsillo/i.test(a.tipo)) return false;
-  if(esIgnorado(a)) return false;
+  motivoAviso='Quedó en Por confirmar';
+  if(!a.monto){ motivoAviso='No encontré un valor en el mensaje'; return false; }
+  if(a.origen==='sms' && /n[oó]mina/i.test(a.texto)){ motivoAviso='Era el sueldo: empezó el mes'; if(iniciarCiclo(a.fecha)) sueldoDetectado=a.fecha; return false; }
+  if(/bolsillo a cuenta|cuenta a bolsillo/i.test(a.tipo)){ motivoAviso='Movimiento entre tu cuenta y un bolsillo: no es gasto'; return false; }
+  if(esIgnorado(a)){ motivoAviso='Lo marcaste antes como “No es un gasto”'; return false; }
   const t=minutos(a.fecha,a.hora);
   if(a.origen==='extracto'){
     const dias=f=>Math.abs((new Date(f+'T00:00:00')-new Date(a.fecha+'T00:00:00'))/86400000);
@@ -715,9 +726,9 @@ function agregarPendiente(it){
   }
   const cerca=(f,h)=>f===a.fecha&&(!h||!a.hora)||Math.abs(minutos(f,h)-t)<=15;
   const gemelo=D.pendientes.find(p=>p.monto===a.monto && cerca(p.fecha,p.hora) && !p.origenes.includes(a.origen));
-  if(gemelo){ gemelo.origenes.push(a.origen); gemelo.textos.push(a.texto); gemelo.avisos=(gemelo.avisos||1)+1; if(!gemelo.comercio||a.origen==='sms') gemelo.comercio=a.comercio||gemelo.comercio; return false; }
+  if(gemelo){ gemelo.origenes.push(a.origen); gemelo.textos.push(a.texto); gemelo.avisos=(gemelo.avisos||1)+1; if(!gemelo.comercio||a.origen==='sms') gemelo.comercio=a.comercio||gemelo.comercio; motivoAviso='Se juntó con otro aviso de la misma compra'; return false; }
   const yaMov=D.movs.find(m=>m.monto===a.monto && m.origen && cerca(m.fecha,m.hora));
-  if(yaMov) return false;
+  if(yaMov){ motivoAviso='Ya estaba anotado'; return false; }
   const auto=D.movs.find(m=>m.auto&&m.monto===a.monto&&mesDe(m.fecha)===mesDe(a.fecha));
   D.pendientes.push({id:uid(), monto:a.monto, comercio:a.comercio, tipo:a.tipo, fecha:a.fecha, hora:a.hora, origenes:[a.origen], textos:[a.texto], ejeSug:sugerirEje(a), dup:auto?`ya se anotó solo como pago automático “${auto.nota}”`:''});
   return true;
