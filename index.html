@@ -82,7 +82,7 @@ button.btn.full{width:100%;margin-top:12px}
 .cal .dia.sel{background:var(--accent-soft)}
 .cal .pts{display:flex;justify-content:center;gap:2px;margin-top:3px;height:6px}
 .cal .pts i{width:6px;height:6px;border-radius:50%;display:block}
-.cal .pts i.hueco{background:none!important;border:2px solid;width:3px;height:3px}
+.cal .pts .mk{font-size:11px;font-weight:600;line-height:6px;letter-spacing:-.2px}
 .cal .pts{align-items:center}
 .diadet{margin-top:10px;border-top:1px solid var(--line);padding-top:6px}
 .tag{display:inline-block;font-size:11px;padding:2px 7px;border-radius:20px;background:var(--warn-soft);color:var(--warn);margin-left:6px;vertical-align:1px}
@@ -1275,6 +1275,7 @@ function filaMov(x,futuro){
     <div style="text-align:right"><div class="m" style="color:${x.tipo==='ingreso'?'var(--ok)':'inherit'};${futuro?'opacity:.6':''}">${x.tipo==='ingreso'?'+':''}${fmt(x.monto)}</div>
     ${futuro?'':`<button class="btn peq" data-borrar="${x.id}" style="margin-top:4px">Borrar</button>`}</div></div>`;
 }
+const montoK=n=>n>=1e6?String(Math.round(n/1e5)/10).replace('.',',')+'M':Math.max(1,Math.round(n/1000))+'k';
 const DSEM=['domingo','lunes','martes','miércoles','jueves','viernes','sábado'];
 function fechaLarga(f){ const d=new Date(f+'T12:00:00'); return DSEM[d.getDay()]+' '+d.getDate()+' de '+MESES[d.getMonth()].toLowerCase(); }
 function renderMovs(){
@@ -1320,7 +1321,8 @@ function cuerpoMes(m,del,hoy){
     const fuera=f<desde||f>fin, antes=!fuera&&f<ini;
     const xs=enRango.filter(x=>x.fecha===f), fu=futuros.filter(x=>x.fecha===f);
     const cols=[...new Set(xs.map(colorMov))].slice(0,3);
-    const pts=cols.map(c=>`<i style="background:${c}"></i>`).join('')+fu.slice(0,3-cols.length).map(x=>`<i class="hueco" style="color:${colorMov(x)}"></i>`).join('');
+    const sumF=fu.reduce((a,x)=>a+x.monto,0);
+    const pts=fu.length?`<span class="mk" style="color:${colorMov(fu[0])}">${montoK(sumF)}</span>`:cols.map(c=>`<i style="background:${c}"></i>`).join('');
     celdas+=fuera?`<div class="dia fuera">${Number(f.slice(8))}</div>`:`<button class="dia${antes?' antes':''}${f===hoy?' hoy':''}${f===movDia?' sel':''}" data-dia="${f}">${Number(f.slice(8))}<div class="pts">${pts}</div></button>`;
     f=dd(f,1);
   }
@@ -1331,7 +1333,7 @@ function cuerpoMes(m,del,hoy){
     det=`<div class="diadet"><div class="small"><b>${fechaLarga(dsel)}</b>${xs.length?` · ${fmt(g)}`:''}${dsel<ini?' · del mes anterior':''}</div>${xs.map(x=>filaMov(x)).join('')}${fu.map(x=>filaMov(x,true)).join('')}${!xs.length&&!fu.length?'<p class="small">Nada este día.</p>':''}</div>`;
   } else {
     const pend=futuros.reduce((a,x)=>a+x.monto,0);
-    det=`<p class="small" style="margin:10px 0 0">Del ${ini.slice(8)}/${ini.slice(5,7)} al ${fin.slice(8)}/${fin.slice(5,7)}. Toca un día para ver sus movimientos.${futuros.length?` Los punticos huecos son pagos que vienen: ${fmt(pend)} antes del próximo sueldo.`:''}</p>`;
+    det=`<p class="small" style="margin:10px 0 0">Del ${ini.slice(8)}/${ini.slice(5,7)} al ${fin.slice(8)}/${fin.slice(5,7)}. Toca un día para ver sus movimientos.${futuros.length?` <br><b>Por pagar antes del próximo sueldo: ${fmt(pend)}</b>`:''}</p>`;
   }
   return boton+`<div class="cal">${celdas}</div>`+det;
 }
