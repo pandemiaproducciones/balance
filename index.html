@@ -13,11 +13,11 @@
 :root{
   --bg:#f6f5f1;--card:#ffffff;--ink:#1d1d1b;--muted:#6b6a66;--line:#e4e2dc;
   --accent:#1f6f5c;--accent-soft:#e3f1ec;--warn:#b5651d;--warn-soft:#fbefe3;
-  --bad:#b23b3b;--bad-soft:#fbe9e9;--ok:#2f7d32;--radius:14px;
+  --bad:#b23b3b;--bad-soft:#fbe9e9;--ok:#2f7d32;--ok-soft:#e6f2e6;--radius:14px;
 }
 @media (prefers-color-scheme: dark){
   :root{--bg:#141413;--card:#1e1e1c;--ink:#efede8;--muted:#a3a19b;--line:#33322f;
-  --accent:#4fb89a;--accent-soft:#1c3830;--warn:#e59a55;--warn-soft:#3a2a1a;--bad:#e27272;--bad-soft:#3a1f1f;--ok:#6cc070;}
+  --accent:#4fb89a;--accent-soft:#1c3830;--warn:#e59a55;--warn-soft:#3a2a1a;--bad:#e27272;--bad-soft:#3a1f1f;--ok:#6cc070;--ok-soft:#1f3320;}
 }
 *{box-sizing:border-box}
 html,body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;font-size:16px;line-height:1.45}
@@ -110,6 +110,14 @@ nav button.act{color:var(--accent);font-weight:600}
 .burb.app{align-self:flex-start;background:var(--bg);border:1px solid var(--line);border-bottom-left-radius:4px}
 .pend{border:1px solid var(--warn);background:var(--warn-soft);border-radius:12px;padding:10px 12px;margin-top:8px}
 .pend .fila{margin-top:8px}
+.mcab{cursor:pointer}
+.mcab .l1{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.mcab .l1 b{font-size:16px}
+.est{display:inline-block;font-size:12px;padding:2px 9px;border-radius:20px;white-space:nowrap}
+.est.ok{background:var(--ok-soft,#e3f3ea);color:var(--ok)}
+.est.warn{background:var(--warn-soft);color:var(--warn)}
+.est.neu{background:var(--accent-soft);color:var(--accent)}
+.est.mut{background:var(--bg);color:var(--muted);border:1px solid var(--line)}
 .chip{display:inline-block;font-size:11px;padding:1px 7px;border-radius:20px;border:1px solid var(--line);margin-right:4px;color:var(--muted)}
 .burb .acciones{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 </style>
@@ -184,8 +192,8 @@ nav button.act{color:var(--accent);font-weight:600}
 
   <!-- METAS -->
   <section class="vista" id="v-metas">
-    <div id="metasLista"></div>
-    <div class="card">
+    <button class="btn pri full" id="btnNuevaMeta" style="margin-bottom:12px">+ Pactar una meta nueva</button>
+    <div class="card" id="metaForm" style="display:none">
       <h2>Nueva meta de deuda</h2>
       <label for="mNombre">Nombre</label><input id="mNombre" placeholder="Tarjeta Nu en cero">
       <div class="fila">
@@ -197,16 +205,14 @@ nav button.act{color:var(--accent);font-weight:600}
         <div><label for="mOp2">Opción moderada (meses)</label><input id="mOp2" inputmode="numeric" value="6"></div>
       </div>
       <button class="btn pri full" id="btnMeta">Ver opciones</button>
+      <button class="btn full" id="btnMetaNo" style="margin-top:6px">Cancelar</button>
     </div>
+    <div id="metasLista"></div>
     <div class="card">
       <h2>Préstamos</h2>
       <p class="small" style="margin:0">Plata que prestaste o que te prestaron amigos o familia. No cuenta en tus ejes, pero sí en tu disponible.</p>
       <div id="prestamosLista"></div>
       <div class="fila" style="margin-top:10px"><button class="btn" id="btnPreste">+ Presté plata</button><button class="btn" id="btnMePrestaron">+ Me prestaron</button></div>
-    </div>
-    <div class="card">
-      <h2>Lo que has pactado</h2>
-      <div id="pactosLista"></div>
     </div>
   </section>
 
@@ -953,8 +959,10 @@ function renderPrestamos(){
   const ps=(D.prestamos||[]).filter(p=>p.estado==='abierto');
   const tot=t=>ps.filter(p=>p.tipo===t).reduce((s,p)=>s+pendientePrest(p),0);
   const item=p=>{
-    const pend=pendientePrest(p), d=diasDesde(p.fecha);
-    return `<div class="ejeconf"><div style="display:flex;justify-content:space-between;gap:8px"><b>${esc(p.persona)}</b><b>${fmt(pend)}</b></div>
+    const pend=pendientePrest(p), d=diasDesde(p.fecha), ab=prestAbierto===p.id;
+    const linea=`<div class="mcab" data-abrirpr="${p.id}" style="display:flex;justify-content:space-between;gap:8px"><span>${p.tipo==='meDeben'?`<b>${esc(p.persona)}</b> te debe`:`Le debes a <b>${esc(p.persona)}</b>`}</span><span><b>${fmt(pend)}</b> ${ab?'▴':'▾'}</span></div>`;
+    if(!ab) return `<div class="ejeconf">${linea}</div>`;
+    return `<div class="ejeconf">${linea}
       <div class="small">Desde el ${fCorta2(p.fecha)} (hace ${d} ${d===1?'día':'días'})${p.monto!==pend?` · de ${fmt(p.monto)}`:''}${p.fechaPago?` · ${p.tipo==='meDeben'?'quedó de pagar':'pagar'} el ${fCorta2(p.fechaPago)}`:''}${p.nota?' · '+esc(p.nota):''}</div>
       <div class="fila" style="margin-top:6px"><input id="pa-${p.id}" inputmode="numeric" placeholder="${p.tipo==='meDeben'?'Te pagó…':'Le pagaste…'}"><button class="btn peq pri" data-pagopr="${p.id}" style="flex:0 0 auto">Registrar pago</button></div>
       <div class="acciones" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px">
@@ -964,6 +972,7 @@ function renderPrestamos(){
   };
   const md=ps.filter(p=>p.tipo==='meDeben'), yd=ps.filter(p=>p.tipo==='yoDebo');
   box.innerHTML=(md.length?`<p style="margin:10px 0 0"><b>Me deben: ${fmt(tot('meDeben'))}</b></p>`+md.map(item).join(''):'')+(yd.length?`<p style="margin:10px 0 0"><b>Yo debo: ${fmt(tot('yoDebo'))}</b></p>`+yd.map(item).join(''):'')+(!ps.length?'<p class="small">No hay préstamos pendientes.</p>':'');
+  box.querySelectorAll('[data-abrirpr]').forEach(b=>b.onclick=()=>{ const id=b.dataset.abrirpr; prestAbierto=prestAbierto===id?null:id; renderPrestamos(); });
   const P=id=>D.prestamos.find(x=>x.id===id);
   box.querySelectorAll('[data-pagopr]').forEach(b=>b.onclick=()=>{ const p=P(b.dataset.pagopr), v=numDe($('pa-'+p.id).value); if(!v){ toast('Escribe el valor'); return; } const r=abonarPrestamo(p,v); guardar(); render(); toast(`Pago de ${fmt(r)} anotado${p.estado==='pagado'?': ¡quedó a paz y salvo!':''}`); });
   box.querySelectorAll('[data-todopr]').forEach(b=>b.onclick=()=>{ const p=P(b.dataset.todopr); abonarPrestamo(p,pendientePrest(p)); guardar(); render(); toast('¡Quedó a paz y salvo!'); });
@@ -1125,18 +1134,35 @@ function renderMetas(){
   actualizarMetas();
   const box=$('metasLista'); box.innerHTML='';
   const P=mesDe(hoyISO());
-  if(!D.metas.length){ box.innerHTML='<div class="card small">Aún no tienes metas. Crea una abajo.</div>'; }
-  D.metas.forEach(meta=>{
+  if(!D.metas.length){ box.innerHTML='<div class="card small">Aún no tienes metas. Toca “Pactar una meta nueva” para crear la primera.</div>'; }
+  const urge=m=>m.saldo>0&&(m.decision||m.pausaTerminada||(!m.automatica&&!m.elegida));
+  const orden=[...D.metas].sort((a,b)=>(urge(b)?1:0)-(urge(a)?1:0)||(a.saldo<=0?1:0)-(b.saldo<=0?1:0));
+  orden.forEach(meta=>{
     const prog=meta.saldoInicial>0?Math.max(0,Math.min(1,1-meta.saldo/meta.saldoInicial)):0;
     const interesMes=Math.round(meta.saldo*tasaMV(meta.tasaEA));
     const pausa=(meta.pausas||[]).find(x=>!x.cerrada);
-    let html=`<div class="card"><h2>${esc(meta.nombre)}</h2>
-      <div class="small">Saldo: <b style="color:var(--ink)">${fmt(meta.saldo)}</b> de ${fmt(meta.saldoInicial)} · Tasa ${String(meta.tasaEA).replace('.',',')}% E.A. · intereses ~${fmt(interesMes)}/mes</div>
-      <div class="barra" style="margin:8px 0 4px"><i style="width:${prog*100}%;background:var(--accent)"></i></div>
-      <div class="small">${Math.round(prog*100)}% pagado</div>`;
+    const est=(()=>{
+      if(meta.saldo<=0) return ['ok','Cumplida'];
+      if(meta.automatica) return ['neu','Se paga sola'];
+      if(meta.decision) return ['warn','Decide cómo seguir'];
+      if(meta.pausaTerminada) return ['warn','Retoma tu camino'];
+      if(pausa) return ['warn','En pausa'];
+      if(!meta.elegida) return ['warn','Sin pacto'];
+      const pg=pagadoMes(meta,P), c=meta.elegida.cuota;
+      return pg>=c?['ok','Al día este mes']:['mut',`Faltan ${fmt(c-pg)} este mes`];
+    })();
+    const abierta=metaAbierta===meta.id||urge(meta);
+    const cab=`<div class="mcab" data-abrirmeta="${meta.id}"><div class="l1"><b>${esc(meta.nombre)}</b><span class="est ${est[0]}">${est[1]}</span></div>
+      <div class="small" style="margin-top:4px">Debes <b style="color:var(--ink)">${fmt(Math.max(0,meta.saldo))}</b> · ${Math.round(prog*100)}% pagado ${abierta?'▴':'▾'}</div>
+      <div class="barra" style="margin:6px 0 0"><i style="width:${prog*100}%;background:var(--accent)"></i></div></div>`;
+    if(!abierta){ box.insertAdjacentHTML('beforeend',`<div class="card">${cab}</div>`); return; }
+    const pactosMeta=(D.pactos||[]).filter(x=>x.texto.includes('“'+meta.nombre+'”')).slice(-5).reverse();
+    const hist=pactosMeta.length?`<details style="margin-top:10px"><summary class="small">Lo que pactaste</summary>${pactosMeta.map(x=>`<div class="small" style="margin-top:6px">${fCorta2(x.fecha)} · ${esc(x.texto)}</div>`).join('')}</details>`:'';
+    let html=`<div class="card">${cab}
+      <div class="small" style="margin-top:10px">Saldo: <b style="color:var(--ink)">${fmt(meta.saldo)}</b> de ${fmt(meta.saldoInicial)} · Tasa ${String(meta.tasaEA).replace('.',',')}% E.A. · intereses ~${fmt(interesMes)}/mes</div>`;
     if(meta.saldo<=0){ html+=`<div class="aviso ok" style="margin-top:10px">¡Meta cumplida! Se liberó ${fmt(meta.elegida?meta.elegida.cuota:0)} al mes. Ve a Ajustes y decide a qué eje pasa esa plata.</div>`; }
     else{
-      if(meta.automatica){ const r=(D.recurrentes||[]).find(x=>x.metaId===meta.id); html+=`<div class="escenario elegido" style="margin-top:10px"><b>Se paga sola: ${fmt(meta.elegida.cuota)} al mes</b><br><span class="small">${r?TIPOS_REC[r.tipo]:'Pago automático'} · último pago en ${nombreMes(meta.elegida.fin)}. Para refinanciar, edítalo en Ajustes → Pagos automáticos.</span></div>`; html+=`</div>`; box.insertAdjacentHTML('beforeend',html); return; }
+      if(meta.automatica){ const r=(D.recurrentes||[]).find(x=>x.metaId===meta.id); html+=`<div class="escenario elegido" style="margin-top:10px"><b>Se paga sola: ${fmt(meta.elegida.cuota)} al mes</b><br><span class="small">${r?TIPOS_REC[r.tipo]:'Pago automático'} · último pago en ${nombreMes(meta.elegida.fin)}. Para refinanciar, edítalo en Ajustes → Pagos automáticos.</span></div>`; html+=hist+`</div>`; box.insertAdjacentHTML('beforeend',html); return; }
       // decisión pendiente por no pagar lo pactado
       if(meta.decision){
         const d=meta.decision, c=meta.elegida.cuota;
@@ -1180,10 +1206,11 @@ function renderMetas(){
         ${!pausa&&meta.elegida?`<div class="fila" style="margin-top:8px"><select id="pz-${meta.id}" aria-label="Tiempo de pausa"><option value="1">Pausar 1 mes</option><option value="2">Pausar 2 meses</option><option value="3">Pausar 3 meses</option><option value="0">Pausar hasta que la reanude</option></select><button class="btn" data-pausar="${meta.id}" style="flex:0 0 auto">Pausar meta</button></div>`:''}
         <button class="btn peq danger" data-borrarmeta="${meta.id}" style="margin-top:10px">Eliminar meta</button></details>`;
     }
-    html+=`</div>`;
+    html+=hist+`</div>`;
     box.insertAdjacentHTML('beforeend',html);
   });
-  const metaDe = b => D.metas.find(x=>x.id===(b.dataset.elegir||b.dataset.meta||b.dataset.saldo||b.dataset.tasa||b.dataset.borrarmeta||b.dataset.mantener||b.dataset.correr||b.dataset.pausar||b.dataset.reanudar));
+  box.querySelectorAll('[data-abrirmeta]').forEach(b=>b.onclick=()=>{ const id=b.dataset.abrirmeta; metaAbierta=metaAbierta===id?null:id; renderMetas(); });
+  const metaDe = b => { const m=D.metas.find(x=>x.id===(b.dataset.elegir||b.dataset.meta||b.dataset.saldo||b.dataset.tasa||b.dataset.borrarmeta||b.dataset.mantener||b.dataset.correr||b.dataset.pausar||b.dataset.reanudar)); if(m) metaAbierta=m.id; return m; };
   box.querySelectorAll('[data-elegir]').forEach(b=>b.onclick=()=>{
     const meta=metaDe(b), n=Number(b.dataset.n), nuevo=escenario(meta.saldo,meta.tasaEA,n);
     const aplicar=()=>{ meta.elegida={meses:n,cuota:nuevo.cuota,desde:hoyISO(),fin:sumarMes(P,n-1)}; meta.decision=null; meta.pausaTerminada=false; meta.revisado=P;
@@ -1241,12 +1268,12 @@ function renderMetas(){
   box.querySelectorAll('[data-borrarmeta]').forEach(b=>b.onclick=()=>{
     if(confirm('¿Eliminar esta meta?')){ D.metas=D.metas.filter(x=>x.id!==b.dataset.borrarmeta); guardar(); render(); }
   });
-  const pl=$('pactosLista');
-  pl.innerHTML=D.pactos.length?[...D.pactos].reverse().slice(0,40).map(p=>`<div class="pacto"><span class="small">${p.fecha}</span><br>${esc(p.texto)}</div>`).join(''):'<p class="small" style="margin:0">Aquí quedarán tus decisiones, para recordarte lo que pactaste.</p>';
+  const pl=$('pactosLista'); if(pl) pl.innerHTML=D.pactos.length?[...D.pactos].reverse().slice(0,40).map(p=>`<div class="pacto"><span class="small">${p.fecha}</span><br>${esc(p.texto)}</div>`).join(''):'<p class="small" style="margin:0">Aquí quedarán tus decisiones, para recordarte lo que pactaste.</p>';
 }
 
 /* ---------- render principal ---------- */
 let chart=null;
+let metaAbierta=null, prestAbierto=null;
 let movSync=null, movAbierto=null, movDia=null, movFiltro='todos', movComoLista=false;
 function rangoCiclo(m){
   const cs=(D.ciclos||[]).slice().sort(); let ini=cs.find(c=>etiquetaCiclo(c)===m);
@@ -1686,12 +1713,14 @@ $('modalFondo').onclick=e=>{ if(e.target.id==='modalFondo') cerrarModal(); };
 let tt=null;
 function toast(t){ const el=$('toast'); el.textContent=t; el.style.display='block'; clearTimeout(tt); tt=setTimeout(()=>el.style.display='none',3200); }
 
+$('btnNuevaMeta').onclick=()=>{ $('metaForm').style.display=''; $('btnNuevaMeta').style.display='none'; $('mNombre').focus(); };
+$('btnMetaNo').onclick=()=>{ $('metaForm').style.display='none'; $('btnNuevaMeta').style.display=''; };
 $('btnMeta').onclick=()=>{
   const nombre=$('mNombre').value.trim()||'Mi meta', saldo=numDe($('mSaldo').value), tasa=Number(($('mTasa').value||'').replace(',','.'));
   const o1=Number($('mOp1').value)||3, o2=Number($('mOp2').value)||6;
   if(!saldo){ toast('Escribe el saldo de la deuda'); return; }
   if(!(tasa>=0)){ toast('Escribe la tasa efectiva anual'); return; }
-  D.metas.push({id:uid(),nombre,saldoInicial:saldo,saldo,tasaEA:tasa,creada:hoyISO(),opciones:[o1,o2],elegida:null,abonos:[]});
+  const nm={id:uid(),nombre,saldoInicial:saldo,saldo,tasaEA:tasa,creada:hoyISO(),opciones:[o1,o2],elegida:null,abonos:[]}; D.metas.push(nm); metaAbierta=nm.id; $('metaForm').style.display='none'; $('btnNuevaMeta').style.display='';
   guardar(); ['mNombre','mSaldo','mTasa'].forEach(i=>$(i).value=''); toast('Meta creada: escoge tu camino'); render();
 };
 $('mSaldo').oninput=()=>{ const n=numDe($('mSaldo').value); $('mSaldo').value=n?n.toLocaleString('es-CO'):''; };
