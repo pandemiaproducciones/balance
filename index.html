@@ -65,6 +65,26 @@ button.btn.full{width:100%;margin-top:12px}
 .mov:last-child{border-bottom:none}
 .mov .d{font-size:13px;color:var(--muted)}
 .mov .m{font-weight:600;white-space:nowrap}
+.chips{display:flex;gap:6px;overflow-x:auto;padding:2px 0 10px;-webkit-overflow-scrolling:touch}
+.chips button{flex:0 0 auto;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:20px;padding:6px 12px;font-size:13px;font-family:inherit;cursor:pointer}
+.chips button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.mesc{border:1px solid var(--line);border-radius:12px;margin-bottom:10px;overflow:hidden}
+.mesc>.cab{display:flex;justify-content:space-between;align-items:center;padding:12px;cursor:pointer;gap:8px}
+.mesc>.cab b{font-size:16px}
+.mesc .tira{display:flex;height:6px;border-radius:3px;overflow:hidden;background:var(--line);margin:0 12px 10px}
+.mesc .cuerpo{padding:0 10px 10px}
+.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:3px;text-align:center}
+.cal .dh{font-size:11px;color:var(--muted);padding:2px 0}
+.cal .dia{border-radius:9px;padding:5px 0 4px;min-height:40px;cursor:pointer;font-size:14px;border:1.5px solid transparent;background:none;color:var(--ink);font-family:inherit}
+.cal .dia.antes{opacity:.38}
+.cal .dia.fuera{opacity:.12;cursor:default}
+.cal .dia.hoy{border-color:var(--accent)}
+.cal .dia.sel{background:var(--accent-soft)}
+.cal .pts{display:flex;justify-content:center;gap:2px;margin-top:3px;height:6px}
+.cal .pts i{width:6px;height:6px;border-radius:50%;display:block}
+.cal .pts i.hueco{background:none!important;border:2px solid;width:3px;height:3px}
+.cal .pts{align-items:center}
+.diadet{margin-top:10px;border-top:1px solid var(--line);padding-top:6px}
 .tag{display:inline-block;font-size:11px;padding:2px 7px;border-radius:20px;background:var(--warn-soft);color:var(--warn);margin-left:6px;vertical-align:1px}
 .dot{width:10px;height:10px;border-radius:3px;display:inline-block}
 nav{position:fixed;bottom:0;left:0;right:0;background:var(--card);border-top:1px solid var(--line);display:flex;padding:6px 4px calc(env(safe-area-inset-bottom) + 6px);z-index:6}
@@ -156,7 +176,8 @@ nav button.act{color:var(--accent);font-weight:600}
   <!-- MOVIMIENTOS -->
   <section class="vista" id="v-movs">
     <div class="card">
-      <h2>Movimientos del mes</h2>
+      <h2>Movimientos</h2>
+      <div id="movsFiltro" class="chips"></div>
       <div id="movsLista"></div>
     </div>
   </section>
@@ -1226,6 +1247,94 @@ function renderMetas(){
 
 /* ---------- render principal ---------- */
 let chart=null;
+let movAbierto=null, movDia=null, movFiltro='todos', movComoLista=false;
+function rangoCiclo(m){
+  const cs=(D.ciclos||[]).slice().sort(), ini=cs.find(c=>etiquetaCiclo(c)===m)||(m+'-01');
+  const sig=cs.find(c=>c>ini&&etiquetaCiclo(c)!==m);
+  const dd=(f,k)=>{ const d=new Date(f+'T12:00:00'); d.setDate(d.getDate()+k); return d.toISOString().slice(0,10); };
+  let fin;
+  if(sig) fin=dd(sig,-1);
+  else { const [a,b,c]=ini.split('-').map(Number); const d=new Date(a,b,c,12); d.setDate(d.getDate()-1); fin=d.toISOString().slice(0,10); }
+  return {ini,fin,dd};
+}
+function proximosPagos(ini,fin){
+  const hoy=hoyISO(), out=[], P=mesDe(hoy);
+  for(const r of D.recurrentes||[]){
+    if(!r.activo||r.tipo!=='suscripcion'||!r.dia||r.ultimoMes===P) continue;
+    for(const mc of [mesCal(ini),mesCal(fin)]){ const f=`${mc}-${String(Math.min(r.dia,28)).padStart(2,'0')}`; if(f>hoy&&f>=ini&&f<=fin&&!out.some(x=>x.id===r.id)) out.push({id:r.id,fecha:f,monto:r.monto,eje:r.eje,nota:r.nombre}); }
+  }
+  for(const p of D.prestamos||[]) if(p.estado==='abierto'&&p.tipo==='yoDebo'&&p.fechaPago&&p.fechaPago>hoy&&p.fechaPago>=ini&&p.fechaPago<=fin) out.push({id:p.id,fecha:p.fechaPago,monto:pendientePrest(p),eje:'deudas',nota:'Pagarle a '+p.persona});
+  return out;
+}
+function colorMov(x){ if(x.tipo==='ingreso') return 'var(--ok)'; const e=ejeById(x.eje); return e?e.color:'var(--muted)'; }
+function pasaFiltro(x){ return movFiltro==='todos'||(movFiltro==='ingresos'?x.tipo==='ingreso':(x.tipo!=='ingreso'&&x.eje===movFiltro)); }
+function filaMov(x,futuro){
+  const e=ejeById(x.eje);
+  return `<div class="mov"><div><div>${futuro?'<span class="small">Viene · </span>':''}${esc(x.nota||(x.tipo==='ingreso'?'Ingreso extra':'Gasto'))}${x.imprevisto?'<span class="tag">imprevisto</span>':''}${x.conAhorro?'<span class="tag">con ahorro</span>':''}${x.auto?'<span class="tag">automático</span>':''}</div>
+    <div class="d">${futuro?fechaLarga(x.fecha)+' · ':''}${x.tipo==='ingreso'?'Ingreso':(e?esc(e.nombre):'Sin eje')}</div></div>
+    <div style="text-align:right"><div class="m" style="color:${x.tipo==='ingreso'?'var(--ok)':'inherit'};${futuro?'opacity:.6':''}">${x.tipo==='ingreso'?'+':''}${fmt(x.monto)}</div>
+    ${futuro?'':`<button class="btn peq" data-borrar="${x.id}" style="margin-top:4px">Borrar</button>`}</div></div>`;
+}
+const DSEM=['domingo','lunes','martes','miércoles','jueves','viernes','sábado'];
+function fechaLarga(f){ const d=new Date(f+'T12:00:00'); return DSEM[d.getDay()]+' '+d.getDate()+' de '+MESES[d.getMonth()].toLowerCase(); }
+function renderMovs(){
+  const hoy=hoyISO(), P=mesDe(hoy);
+  if(!movAbierto) movAbierto=mesVista;
+  const ejes=D.config.ejes;
+  $('movsFiltro').innerHTML=[['todos','Todos'],...ejes.map(e=>[e.id,e.nombre]),['ingresos','Ingresos']].map(([k,n])=>`<button data-fil="${k}" class="${movFiltro===k?'on':''}">${esc(n)}</button>`).join('');
+  $('movsFiltro').querySelectorAll('[data-fil]').forEach(b=>b.onclick=()=>{ movFiltro=b.dataset.fil; renderMovs(); });
+  const meses=[...new Set(D.movs.map(x=>mesDe(x.fecha)).concat([P,movAbierto]))].sort().reverse();
+  $('movsLista').innerHTML=meses.map(m=>{
+    const del=D.movs.filter(x=>mesDe(x.fecha)===m);
+    const gastos=del.filter(x=>x.tipo!=='ingreso'), tot=gastos.reduce((a,x)=>a+x.monto,0);
+    const filt=del.filter(pasaFiltro), totF=filt.reduce((a,x)=>a+(x.tipo==='ingreso'?0:x.monto),0), ingF=filt.reduce((a,x)=>a+(x.tipo==='ingreso'?x.monto:0),0);
+    const tira=tot?ejes.map(e=>{ const g=gastos.filter(x=>x.eje===e.id).reduce((a,x)=>a+x.monto,0); return g?`<i style="width:${g/tot*100}%;background:${e.color}"></i>`:''; }).join(''):'';
+    const abierto=m===movAbierto;
+    const resumen=movFiltro==='todos'?`Gastaste ${fmt(tot)}`:(movFiltro==='ingresos'?`Ingresos ${fmt(ingF)}`:`${esc((ejeById(movFiltro)||{}).nombre||'')}: ${fmt(totF)}`);
+    return `<div class="mesc"><div class="cab" data-abrir="${m}"><b>${nombreMes(m)}</b><span class="small" style="white-space:nowrap">${resumen} ${abierto?'▴':'▾'}</span></div>
+      <div class="tira">${tira}</div>${abierto?`<div class="cuerpo">${cuerpoMes(m,del,hoy)}</div>`:''}</div>`;
+  }).join('');
+  $('movsLista').querySelectorAll('[data-abrir]').forEach(b=>b.onclick=()=>{ const m=b.dataset.abrir; movAbierto=movAbierto===m?'':m; movDia=null; renderMovs(); });
+  $('movsLista').querySelectorAll('[data-dia]').forEach(b=>b.onclick=()=>{ movDia=movDia===b.dataset.dia?null:b.dataset.dia; renderMovs(); });
+  const tg=$('movsLista').querySelector('[data-modo]'); if(tg) tg.onclick=()=>{ movComoLista=!movComoLista; renderMovs(); };
+  $('movsLista').querySelectorAll('[data-borrar]').forEach(b=>b.onclick=()=>{
+    if(confirm('¿Borrar este movimiento?')){ D.movs=D.movs.filter(x=>x.id!==b.dataset.borrar); guardar(); render(); }
+  });
+}
+function cuerpoMes(m,del,hoy){
+  const {ini,fin,dd}=rangoCiclo(m), desde=dd(ini,-7);
+  const enRango=D.movs.filter(x=>x.fecha>=desde&&x.fecha<=fin&&pasaFiltro(x));
+  const futuros=proximosPagos(ini,fin).filter(x=>pasaFiltro({...x,tipo:'gasto'}));
+  const boton=`<div style="text-align:right;margin-bottom:6px"><button class="btn peq" data-modo="1">${movComoLista?'Ver calendario':'Ver como lista'}</button></div>`;
+  if(movComoLista){
+    const l=del.filter(pasaFiltro).sort((a,b)=>b.fecha.localeCompare(a.fecha)||0);
+    if(!l.length&&!futuros.length) return boton+'<p class="small">No hay movimientos con este filtro.</p>';
+    const dias=[...new Set(l.map(x=>x.fecha))];
+    return boton+(futuros.length?`<div class="small" style="margin-top:4px"><b>Lo que viene</b></div>`+futuros.map(x=>filaMov(x,true)).join(''):'')+dias.map(d=>{ const xs=l.filter(x=>x.fecha===d), g=xs.reduce((a,x)=>a+(x.tipo==='ingreso'?0:x.monto),0);
+      return `<div class="small" style="margin-top:10px"><b>${fechaLarga(d)}</b> · ${fmt(g)}</div>`+xs.map(x=>filaMov(x)).join(''); }).join('');
+  }
+  let ini0=new Date(desde+'T12:00:00'); ini0.setDate(ini0.getDate()-((ini0.getDay()+6)%7));
+  let f=ini0.toISOString().slice(0,10), celdas=['L','M','M','J','V','S','D'].map(x=>`<div class="dh">${x}</div>`).join('');
+  let guard=0;
+  while((f<=fin||new Date(f+'T12:00:00').getDay()!==1)&&guard++<60){
+    const fuera=f<desde||f>fin, antes=!fuera&&f<ini;
+    const xs=enRango.filter(x=>x.fecha===f), fu=futuros.filter(x=>x.fecha===f);
+    const cols=[...new Set(xs.map(colorMov))].slice(0,3);
+    const pts=cols.map(c=>`<i style="background:${c}"></i>`).join('')+fu.slice(0,3-cols.length).map(x=>`<i class="hueco" style="color:${colorMov(x)}"></i>`).join('');
+    celdas+=fuera?`<div class="dia fuera">${Number(f.slice(8))}</div>`:`<button class="dia${antes?' antes':''}${f===hoy?' hoy':''}${f===movDia?' sel':''}" data-dia="${f}">${Number(f.slice(8))}<div class="pts">${pts}</div></button>`;
+    f=dd(f,1);
+  }
+  let det='';
+  const dsel=movDia&&movDia>=desde&&movDia<=fin?movDia:null;
+  if(dsel){
+    const xs=enRango.filter(x=>x.fecha===dsel), fu=futuros.filter(x=>x.fecha===dsel), g=xs.reduce((a,x)=>a+(x.tipo==='ingreso'?0:x.monto),0);
+    det=`<div class="diadet"><div class="small"><b>${fechaLarga(dsel)}</b>${xs.length?` · ${fmt(g)}`:''}${dsel<ini?' · del mes anterior':''}</div>${xs.map(x=>filaMov(x)).join('')}${fu.map(x=>filaMov(x,true)).join('')}${!xs.length&&!fu.length?'<p class="small">Nada este día.</p>':''}</div>`;
+  } else {
+    const pend=futuros.reduce((a,x)=>a+x.monto,0);
+    det=`<p class="small" style="margin:10px 0 0">Del ${ini.slice(8)}/${ini.slice(5,7)} al ${fin.slice(8)}/${fin.slice(5,7)}. Toca un día para ver sus movimientos.${futuros.length?` Los punticos huecos son pagos que vienen: ${fmt(pend)} antes del próximo sueldo.`:''}</p>`;
+  }
+  return boton+`<div class="cal">${celdas}</div>`+det;
+}
 function render(){
   D.pendientes=D.pendientes||[];D.config.comercios=D.config.comercios||{};D.config.ignorar=D.config.ignorar||[];D.ciclos=D.ciclos||[];D.recurrentes=D.recurrentes||[];D.prestamos=D.prestamos||[];
   actualizarRecurrentes();
@@ -1258,17 +1367,7 @@ function render(){
   fe.innerHTML=ejes.map(e=>`<option value="${e.id}">${esc(e.nombre)}</option>`).join('');
   if(prev&&ejeById(prev)) fe.value=prev;
 
-  const lista=D.movs.filter(x=>mesDe(x.fecha)===m).sort((a,b)=>b.fecha.localeCompare(a.fecha));
-  $('movsLista').innerHTML=lista.length?lista.map(x=>{
-    const e=ejeById(x.eje);
-    return `<div class="mov"><div><div>${esc(x.nota||(x.tipo==='ingreso'?'Ingreso extra':'Gasto'))}${x.imprevisto?'<span class="tag">imprevisto</span>':''}${x.conAhorro?'<span class="tag">con ahorro</span>':''}${x.auto?'<span class="tag">automático</span>':''}</div>
-      <div class="d">${x.fecha} · ${x.tipo==='ingreso'?'Ingreso':(e?esc(e.nombre):'Sin eje')}</div></div>
-      <div style="text-align:right"><div class="m" style="color:${x.tipo==='ingreso'?'var(--ok)':'inherit'}">${x.tipo==='ingreso'?'+':''}${fmt(x.monto)}</div>
-      <button class="btn peq" data-borrar="${x.id}" style="margin-top:4px">Borrar</button></div></div>`;
-  }).join(''):'<p class="small" style="margin:0">No hay movimientos en este mes.</p>';
-  $('movsLista').querySelectorAll('[data-borrar]').forEach(b=>b.onclick=()=>{
-    if(confirm('¿Borrar este movimiento?')){ D.movs=D.movs.filter(x=>x.id!==b.dataset.borrar); guardar(); render(); }
-  });
+  renderMovs();
 
   renderRecurrentes();
   renderPrestamos();
