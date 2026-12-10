@@ -726,6 +726,13 @@ function cuotaProg(valor,apartado,fecha){ const n=Math.max(1,mesesEntre(mesDe(ho
 function actualizarProgramados(){
   D.programados=D.programados||[]; const hoy=hoyISO(), P=mesDe(hoy); let cambio=false;
   for(const g of D.programados){
+    if(!g.pendLiberar||P<g.liberarEn) continue;
+    const e=ejeById(g.ejeOrigen), antes=e?e.ideal:0, pc=pctDe(g.cuota);
+    moverPct('programados',g.ejeOrigen,pc);
+    g.pendLiberar=false; g.avisoLiberado={mes:P,pc,antes,despues:e?e.ideal:0,visto:false};
+    pactar(`Terminé de apartar para “${g.nombre}”: sus ${fmt(g.cuota)} al mes volvieron a ${e?e.nombre:'su eje'}.`); cambio=true;
+  }
+  for(const g of D.programados){
     if(!g.activo||!g.cuota) continue;
     let m=g.ultimoMes?sumarMes(g.ultimoMes,1):P;
     while(m<=P&&m<mesDe(g.fecha)&&g.apartado<g.valor){
@@ -750,8 +757,8 @@ function pagarProgramado(g,real,fecha){
     if(nueva!==g.cuota){ const ok=moverPct(g.ejeOrigen,'programados',pctDe(nueva-g.cuota)); if(ok) g.cuota=nueva; }
     msg+=` El próximo vence el ${fCorta2(g.fecha)}/${g.fecha.slice(0,4)}: apartas ${fmt(g.cuota)} al mes.`;
   } else {
-    moverPct('programados',g.ejeOrigen,pctDe(g.cuota)); g.activo=false; g.cuota=0;
-    msg+=` Ya terminó: su cuota vuelve a ${(ejeById(g.ejeOrigen)||{}).nombre||'su eje'}.`;
+    g.activo=false; g.pendLiberar=true; g.liberarEn=sumarMes(mesDe(fecha),1);
+    msg+=` Ya terminó: desde el mes que viene su cuota de ${fmt(g.cuota)} vuelve a ${(ejeById(g.ejeOrigen)||{}).nombre||'su eje'}.`;
   }
   pactar(msg); return msg;
 }
@@ -1090,6 +1097,13 @@ function avisos(m){
         [`Ajustar a ${fmt(prom)}`,()=>{ modalCambioIngreso(tent,prom,()=>{ D.config.revVar['prom'+m]=true; guardar(); confBorrador=null; render(); }); }],
         ['Dejarlo así',()=>{ D.config.revVar['prom'+m]=true; guardar(); render(); }]]});
     }
+  }
+  if(m===mesDe(hoyISO())) for(const g of (D.programados||[]).filter(x=>x.avisoLiberado&&!x.avisoLiberado.visto)){
+    const a=g.avisoLiberado, e=ejeById(g.ejeOrigen), ah=D.config.ejes.find(x=>x.id==='ahorro')||D.config.ejes.find(x=>/ahorro/i.test(x.nombre));
+    const listo=()=>{ a.visto=true; guardar(); render(); };
+    const ac=[['Está bien',listo]];
+    if(ah&&e&&ah.id!==e.id) ac.unshift([`Mandarlos a ${ah.nombre}`,()=>{ if(moverPct(e.id,ah.id,a.pc)){ pactar(`Mandé los ${fmt(g.cuota)} que apartaba para “${g.nombre}” a ${ah.nombre}.`); toast(`Listo: van a ${ah.nombre}`); } listo(); }]);
+    out.push({c:'ok',t:`Ya terminaste de pagar <b>${esc(g.nombre)}</b>. Los ${fmt(g.cuota)} que apartabas cada mes volvieron a ${esc(e?e.nombre:'su eje')} (de ${pct(a.antes)} a ${pct(a.despues)}).`,ac});
   }
   if(m===mesDe(hoyISO())) for(const g of (D.programados||[]).filter(x=>x.activo)){
     const d=Math.round((new Date(g.fecha+'T12:00:00')-new Date(hoyISO()+'T12:00:00'))/86400000);
