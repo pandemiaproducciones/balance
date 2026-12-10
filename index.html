@@ -232,6 +232,7 @@ nav button.act{color:var(--accent);font-weight:600}
       <input id="cIng" inputmode="numeric">
       <label for="cCol">Colchón de imprevistos (% del ingreso, no es un eje)</label>
       <input id="cCol" inputmode="decimal">
+      <button class="btn full" id="btnGuardarIng" style="margin-top:12px">Sin cambios</button>
     </div>
     <div class="card">
       <h2>Pagos automáticos</h2>
@@ -246,7 +247,7 @@ nav button.act{color:var(--accent);font-weight:600}
       <p class="small" id="sumaIdeal"></p>
       <div id="ejesApagados"></div>
       <button class="btn full" id="btnAddEje">+ Agregar eje</button>
-      <button class="btn pri full" id="btnGuardarConf">Guardar configuración</button>
+      <button class="btn full" id="btnGuardarConf">Sin cambios</button>
     </div>
     <div class="card">
       <h2>Para Claude y respaldos</h2>
@@ -1493,13 +1494,21 @@ function dibujarRadar(labels, ideal, real){
 }
 
 /* ---------- ajustes ---------- */
-let confBorrador=null;
+let confBorrador=null, sucioIng=false, sucioEjes=false;
+function pintarBotonesGuardar(){
+  [['btnGuardarIng',sucioIng],['btnGuardarConf',sucioEjes]].forEach(([id,su])=>{ const b=$(id); b.className=su?'btn pri full':'btn full'; b.textContent=su?'Guardar cambios':'Sin cambios'; b.style.opacity=su?'':'.55'; });
+}
+function marcarIng(){ sucioIng=true; pintarBotonesGuardar(); }
+function marcarEjes(){ sucioEjes=true; pintarBotonesGuardar(); }
 function renderConf(){
   if(document.activeElement && $('v-ajustes').contains(document.activeElement)) return;
+  if((sucioIng||sucioEjes)&&confBorrador){ pintarBotonesGuardar(); return; }
   confBorrador=JSON.parse(JSON.stringify(D.config));
+  sucioIng=false; sucioEjes=false;
   $('cIng').value=confBorrador.ingresoMensual.toLocaleString('es-CO');
   $('cCol').value=String(confBorrador.colchonPct).replace('.',',');
   pintarTipoIng();
+  pintarBotonesGuardar();
   pintarEjesConf();
   pintarConexion();
 }
@@ -1663,12 +1672,12 @@ function pintarEjesConf(){
     <details style="margin-top:6px"><summary class="small">Palabras que lo identifican (opcional)</summary><textarea data-k="palabras" data-i="${i}" style="margin-top:6px">${esc(e.palabras)}</textarea></details></div>`).join('');
   $('ejesConf').querySelectorAll('[data-k]').forEach(inp=>inp.oninput=()=>{
     const e=confBorrador.ejes[inp.dataset.i], k=inp.dataset.k;
-    e[k]=k==='ideal'?Number(inp.value.replace(',','.'))||0:inp.value; sumaIdeal();
+    e[k]=k==='ideal'?Number(inp.value.replace(',','.'))||0:inp.value; sumaIdeal(); marcarEjes();
   });
   $('ejesConf').querySelectorAll('[data-quitar]').forEach(b=>b.onclick=()=>{
     if(confBorrador.ejes.length<=3){ toast('Necesitas al menos 3 ejes para la figura'); return; }
     const e=confBorrador.ejes[Number(b.dataset.quitar)];
-    if(!D.config.ejes.find(x=>x.id===e.id)){ confBorrador.ejes.splice(Number(b.dataset.quitar),1); pintarEjesConf(); return; }
+    if(!D.config.ejes.find(x=>x.id===e.id)){ confBorrador.ejes.splice(Number(b.dataset.quitar),1); marcarEjes(); pintarEjesConf(); return; }
     modalQuitarEje(e.id);
   });
   const ap=D.config.ejesApagados||[];
@@ -1684,24 +1693,31 @@ function sumaIdeal(){
   const s=confBorrador.ejes.reduce((a,e)=>a+(Number(e.ideal)||0),0)+(Number(String($('cCol').value).replace(',','.'))||0);
   $('sumaIdeal').innerHTML=`Ejes + colchón suman <b>${pct(s)}</b> de tus ingresos.${s>100?' <span style="color:var(--bad)">Te pasas del 100%: el plan no cuadra.</span>':s<100?` Te queda ${pct(100-s)} libre.`:''}`;
 }
-$('cCol').oninput=()=>sumaIdeal();
+$('cCol').oninput=()=>{ sumaIdeal(); marcarIng(); };
+$('cIng').addEventListener('input',marcarIng);
 const AYUDA_ING={fijo:'Los porcentajes de tus ejes se calculan sobre tu salario.',extras:'Los ejes se calculan solo sobre tu salario. Cuando anotes un ingreso extra, te pregunto a dónde lo mandas.',variable:'Los ejes se calculan sobre un ingreso tentativo. Tu mes va del 1 al último día, y al cerrar cada mes comparo lo que entró con lo tentativo.'};
 function pintarTipoIng(){ const t=tipoIng(); $('cTipoIng').value=t; $('tipoIngAyuda').textContent=AYUDA_ING[t]; $('bloqueCiclo').style.display=t==='variable'?'none':''; $('lblIng').textContent=t==='variable'?'Ingreso tentativo al mes':'Ingreso neto mensual fijo'; }
 $('cTipoIng').onchange=()=>{ const t=$('cTipoIng').value; D.config.tipoIngreso=t; if(confBorrador) confBorrador.tipoIngreso=t; pactar(`Cambié mi tipo de ingreso a: ${$('cTipoIng').selectedOptions[0].textContent}.`); mesVista=mesDe(hoyISO()); movSync=null; guardar(); pintarTipoIng(); $('cTipoIng').blur(); render(); toast('Tipo de ingreso guardado'); };
 $('btnCiclo').onclick=()=>{ const f=$('cicloFecha').value; if(!f){ toast('Escoge la fecha en que llegó el sueldo'); return; } if(!iniciarCiclo(f)){ toast('Ya hay una llegada del sueldo registrada cerca de esa fecha'); return; } guardar(); render(); toast(`Listo: desde el ${f.slice(8,10)}/${f.slice(5,7)} cuenta para ${nombreMes(etiquetaCiclo(f))}`); };
-$('btnAddEje').onclick=()=>{ confBorrador.ejes.push({id:'eje'+uid(),nombre:'Nuevo eje',color:'#888780',ideal:0,palabras:''}); pintarEjesConf(); };
-$('btnGuardarConf').onclick=()=>{
-  const antes=D.config;
-  confBorrador.ingresoMensual=numDe($('cIng').value)||antes.ingresoMensual;
-  confBorrador.colchonPct=Number($('cCol').value.replace(',','.'))||0;
-  const cambios=[];
+$('btnAddEje').onclick=()=>{ confBorrador.ejes.push({id:'eje'+uid(),nombre:'Nuevo eje',color:'#888780',ideal:0,palabras:''}); marcarEjes(); pintarEjesConf(); };
+function guardarIngresos(){
+  const antes=D.config, ing=numDe($('cIng').value)||antes.ingresoMensual, col=Number($('cCol').value.replace(',','.'))||0, cambios=[];
+  if(ing!==antes.ingresoMensual) cambios.push(`${tipoIng()==='variable'?'ingreso tentativo':'ingreso'} de ${fmt(antes.ingresoMensual)} a ${fmt(ing)}`);
+  if(col!==antes.colchonPct) cambios.push(`colchón de ${antes.colchonPct}% a ${col}%`);
+  D.config.ingresoMensual=ing; D.config.colchonPct=col; if(confBorrador){ confBorrador.ingresoMensual=ing; confBorrador.colchonPct=col; }
+  if(cambios.length) pactar('Cambié lo pactado: '+cambios.join('; ')+'.');
+  sucioIng=false; guardar();
+}
+function guardarEjes(){
+  const antes=D.config, cambios=[];
   confBorrador.ejes.forEach(e=>{ const v=antes.ejes.find(x=>x.id===e.id); if(!v) cambios.push(`agregué el eje ${e.nombre} con ${e.ideal}%`); else if(v.ideal!==e.ideal) cambios.push(`${e.nombre} de ${v.ideal}% a ${e.ideal}%`); });
   antes.ejes.forEach(v=>{ if(!confBorrador.ejes.find(e=>e.id===v.id)) cambios.push(`quité el eje ${v.nombre}`); });
-  if(antes.colchonPct!==confBorrador.colchonPct) cambios.push(`colchón de ${antes.colchonPct}% a ${confBorrador.colchonPct}%`);
-  Object.assign(D.config,{ingresoMensual:confBorrador.ingresoMensual,colchonPct:confBorrador.colchonPct,ejes:confBorrador.ejes});
+  D.config.ejes=confBorrador.ejes;
   if(cambios.length) pactar('Cambié lo pactado: '+cambios.join('; ')+'.');
-  guardar(); document.activeElement&&document.activeElement.blur(); toast('Configuración guardada'); render();
-};
+  sucioEjes=false; guardar();
+}
+$('btnGuardarIng').onclick=()=>{ if(!sucioIng){ toast('No hay cambios por guardar'); return; } guardarIngresos(); document.activeElement&&document.activeElement.blur(); toast('Ingresos guardados'); if(!sucioEjes) confBorrador=null; render(); };
+$('btnGuardarConf').onclick=()=>{ if(!sucioEjes){ toast('No hay cambios por guardar'); return; } guardarEjes(); document.activeElement&&document.activeElement.blur(); toast('Ejes guardados'); if(!sucioIng) confBorrador=null; render(); };
 
 /* ---------- respaldo y resumen ---------- */
 function descargar(nombre, contenido, tipo){
@@ -1925,6 +1941,15 @@ function decir(t){ try{ if('speechSynthesis' in window){ speechSynthesis.cancel(
 
 /* ---------- navegación, modal, toast ---------- */
 function ir(v){
+  if(v!=='ajustes'&&$('v-ajustes').classList.contains('act')&&(sucioIng||sucioEjes)){
+    const que=[sucioIng?'Ingresos y colchón':'',sucioEjes?'Tus ejes':''].filter(Boolean).join(' y ');
+    abrirModal(`<h3>Tienes cambios sin guardar</h3><p class="small">En ${que}. ¿Qué hacemos?</p>
+      <button class="btn pri full" id="sgGuardar">Guardar cambios</button><button class="btn full" id="sgDescartar">Descartar cambios</button><button class="btn full" id="sgSeguir">Seguir editando</button>`);
+    $('sgGuardar').onclick=()=>{ if(sucioIng) guardarIngresos(); if(sucioEjes) guardarEjes(); confBorrador=null; cerrarModal(); document.activeElement&&document.activeElement.blur(); toast('Cambios guardados'); render(); ir(v); };
+    $('sgDescartar').onclick=()=>{ sucioIng=false; sucioEjes=false; confBorrador=null; cerrarModal(); document.activeElement&&document.activeElement.blur(); renderConf(); ir(v); };
+    $('sgSeguir').onclick=cerrarModal;
+    return;
+  }
   document.querySelectorAll('.vista').forEach(s=>s.classList.toggle('act',s.id==='v-'+v));
   document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('act',b.dataset.v===v));
   window.scrollTo(0,0);
