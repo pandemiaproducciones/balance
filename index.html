@@ -1247,9 +1247,10 @@ function renderMetas(){
 
 /* ---------- render principal ---------- */
 let chart=null;
-let movAbierto=null, movDia=null, movFiltro='todos', movComoLista=false;
+let movSync=null, movAbierto=null, movDia=null, movFiltro='todos', movComoLista=false;
 function rangoCiclo(m){
-  const cs=(D.ciclos||[]).slice().sort(), ini=cs.find(c=>etiquetaCiclo(c)===m)||(m+'-01');
+  const cs=(D.ciclos||[]).slice().sort(); let ini=cs.find(c=>etiquetaCiclo(c)===m);
+  if(!ini){ const u=cs[cs.length-1]; if(u&&m>etiquetaCiclo(u)){ const d=Number(u.slice(8,10)); ini=(d>=15?sumarMes(m,-1):m)+'-'+String(Math.min(d,28)).padStart(2,'0'); } else ini=m+'-01'; }
   const sig=cs.find(c=>c>ini&&etiquetaCiclo(c)!==m);
   const dd=(f,k)=>{ const d=new Date(f+'T12:00:00'); d.setDate(d.getDate()+k); return d.toISOString().slice(0,10); };
   let fin;
@@ -1257,11 +1258,21 @@ function rangoCiclo(m){
   else { const [a,b,c]=ini.split('-').map(Number); const d=new Date(a,b,c,12); d.setDate(d.getDate()-1); fin=d.toISOString().slice(0,10); }
   return {ini,fin,dd};
 }
-function proximosPagos(ini,fin){
+function proximosPagos(m,ini,fin){
   const hoy=hoyISO(), out=[], P=mesDe(hoy);
+  if(m<P) return out;
+  const pad=n=>String(Math.min(n,28)).padStart(2,'0');
+  const diaEn=d=>{ for(const mc of [mesCal(ini),mesCal(fin)]){ const f=`${mc}-${pad(d)}`; if(f>=ini&&f<=fin) return f; } return null; };
+  const k=(()=>{ let n=0,x=P; while(x<m&&n<600){ x=sumarMes(x,1); n++; } return n; })();
   for(const r of D.recurrentes||[]){
-    if(!r.activo||r.tipo!=='suscripcion'||!r.dia||r.ultimoMes===P) continue;
-    for(const mc of [mesCal(ini),mesCal(fin)]){ const f=`${mc}-${String(Math.min(r.dia,28)).padStart(2,'0')}`; if(f>hoy&&f>=ini&&f<=fin&&!out.some(x=>x.id===r.id)) out.push({id:r.id,fecha:f,monto:r.monto,eje:r.eje,nota:r.nombre}); }
+    if(!r.activo) continue;
+    if(m===P){
+      if(r.tipo!=='suscripcion'||!r.dia||r.ultimoMes===P) continue;
+      const f=diaEn(r.dia); if(f&&f>hoy) out.push({id:r.id,fecha:f,monto:r.monto,eje:r.eje,nota:r.nombre});
+    } else {
+      if(r.cuotas>0){ const quedan=r.ultimoMes===P?r.cuotas:r.cuotas-1; if(k>quedan) continue; }
+      const f=r.tipo==='suscripcion'&&r.dia?diaEn(r.dia):ini; if(f) out.push({id:r.id,fecha:f,monto:r.monto,eje:r.eje,nota:r.nombre});
+    }
   }
   for(const p of D.prestamos||[]) if(p.estado==='abierto'&&p.tipo==='yoDebo'&&p.fechaPago&&p.fechaPago>hoy&&p.fechaPago>=ini&&p.fechaPago<=fin) out.push({id:p.id,fecha:p.fechaPago,monto:pendientePrest(p),eje:'deudas',nota:'Pagarle a '+p.persona});
   return out;
@@ -1280,7 +1291,7 @@ const DSEM=['domingo','lunes','martes','miércoles','jueves','viernes','sábado'
 function fechaLarga(f){ const d=new Date(f+'T12:00:00'); return DSEM[d.getDay()]+' '+d.getDate()+' de '+MESES[d.getMonth()].toLowerCase(); }
 function renderMovs(){
   const hoy=hoyISO(), P=mesDe(hoy);
-  if(!movAbierto) movAbierto=mesVista;
+  if(movSync!==mesVista){ movSync=mesVista; movAbierto=mesVista; movDia=null; }
   const ejes=D.config.ejes;
   $('movsFiltro').innerHTML=[['todos','Todos'],...ejes.map(e=>[e.id,e.nombre]),['ingresos','Ingresos']].map(([k,n])=>`<button data-fil="${k}" class="${movFiltro===k?'on':''}">${esc(n)}</button>`).join('');
   $('movsFiltro').querySelectorAll('[data-fil]').forEach(b=>b.onclick=()=>{ movFiltro=b.dataset.fil; renderMovs(); });
@@ -1291,7 +1302,8 @@ function renderMovs(){
     const filt=del.filter(pasaFiltro), totF=filt.reduce((a,x)=>a+(x.tipo==='ingreso'?0:x.monto),0), ingF=filt.reduce((a,x)=>a+(x.tipo==='ingreso'?x.monto:0),0);
     const tira=tot?ejes.map(e=>{ const g=gastos.filter(x=>x.eje===e.id).reduce((a,x)=>a+x.monto,0); return g?`<i style="width:${g/tot*100}%;background:${e.color}"></i>`:''; }).join(''):'';
     const abierto=m===movAbierto;
-    const resumen=movFiltro==='todos'?`Gastaste ${fmt(tot)}`:(movFiltro==='ingresos'?`Ingresos ${fmt(ingF)}`:`${esc((ejeById(movFiltro)||{}).nombre||'')}: ${fmt(totF)}`);
+    const fut=m>P?proximosPagos(m,...Object.values(rangoCiclo(m)).slice(0,2)).filter(x=>pasaFiltro({...x,tipo:'gasto'})).reduce((a,x)=>a+x.monto,0):0;
+    const resumen=m>P?`Por pagar ${fmt(fut)}`:movFiltro==='todos'?`Gastaste ${fmt(tot)}`:(movFiltro==='ingresos'?`Ingresos ${fmt(ingF)}`:`${esc((ejeById(movFiltro)||{}).nombre||'')}: ${fmt(totF)}`);
     return `<div class="mesc"><div class="cab" data-abrir="${m}"><b>${nombreMes(m)}</b><span class="small" style="white-space:nowrap">${resumen} ${abierto?'▴':'▾'}</span></div>
       <div class="tira">${tira}</div>${abierto?`<div class="cuerpo">${cuerpoMes(m,del,hoy)}</div>`:''}</div>`;
   }).join('');
@@ -1303,9 +1315,10 @@ function renderMovs(){
   });
 }
 function cuerpoMes(m,del,hoy){
+  const P=mesDe(hoy);
   const {ini,fin,dd}=rangoCiclo(m), desde=dd(ini,-7);
   const enRango=D.movs.filter(x=>x.fecha>=desde&&x.fecha<=fin&&pasaFiltro(x));
-  const futuros=proximosPagos(ini,fin).filter(x=>pasaFiltro({...x,tipo:'gasto'}));
+  const futuros=proximosPagos(m,ini,fin).filter(x=>pasaFiltro({...x,tipo:'gasto'}));
   const boton=`<div style="text-align:right;margin-bottom:6px"><button class="btn peq" data-modo="1">${movComoLista?'Ver calendario':'Ver como lista'}</button></div>`;
   if(movComoLista){
     const l=del.filter(pasaFiltro).sort((a,b)=>b.fecha.localeCompare(a.fecha)||0);
@@ -1322,7 +1335,7 @@ function cuerpoMes(m,del,hoy){
     const xs=enRango.filter(x=>x.fecha===f), fu=futuros.filter(x=>x.fecha===f);
     const cols=[...new Set(xs.map(colorMov))].slice(0,3);
     const sumF=fu.reduce((a,x)=>a+x.monto,0);
-    const pts=fu.length?`<span class="mk" style="color:${colorMov(fu[0])}">${montoK(sumF)}</span>`:cols.map(c=>`<i style="background:${c}"></i>`).join('');
+    const pts=fu.length?`<span class="mk" style="color:${new Set(fu.map(x=>x.eje)).size>1?'var(--ink)':colorMov(fu[0])}">${montoK(sumF)}</span>`:cols.map(c=>`<i style="background:${c}"></i>`).join('');
     celdas+=fuera?`<div class="dia fuera">${Number(f.slice(8))}</div>`:`<button class="dia${antes?' antes':''}${f===hoy?' hoy':''}${f===movDia?' sel':''}" data-dia="${f}">${Number(f.slice(8))}<div class="pts">${pts}</div></button>`;
     f=dd(f,1);
   }
@@ -1333,7 +1346,7 @@ function cuerpoMes(m,del,hoy){
     det=`<div class="diadet"><div class="small"><b>${fechaLarga(dsel)}</b>${xs.length?` · ${fmt(g)}`:''}${dsel<ini?' · del mes anterior':''}</div>${xs.map(x=>filaMov(x)).join('')}${fu.map(x=>filaMov(x,true)).join('')}${!xs.length&&!fu.length?'<p class="small">Nada este día.</p>':''}</div>`;
   } else {
     const pend=futuros.reduce((a,x)=>a+x.monto,0);
-    det=`<p class="small" style="margin:10px 0 0">Del ${ini.slice(8)}/${ini.slice(5,7)} al ${fin.slice(8)}/${fin.slice(5,7)}. Toca un día para ver sus movimientos.${futuros.length?` <br><b>Por pagar antes del próximo sueldo: ${fmt(pend)}</b>`:''}</p>`;
+    det=`<p class="small" style="margin:10px 0 0">Del ${ini.slice(8)}/${ini.slice(5,7)} al ${fin.slice(8)}/${fin.slice(5,7)}. Toca un día para ver sus movimientos.${futuros.length?` <br><b>${m>P?'Por pagar este mes':'Por pagar antes del próximo sueldo'}: ${fmt(pend)}</b>`:''}</p>`;
   }
   return boton+`<div class="cal">${celdas}</div>`+det;
 }
