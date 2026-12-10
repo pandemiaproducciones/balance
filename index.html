@@ -239,6 +239,7 @@ nav button.act{color:var(--accent);font-weight:600}
       <p class="small" style="margin:0">El % ideal es lo que pactas para cada eje. Las palabras sirven para que la app reconozca solo a dónde va cada gasto cuando lo dictas.</p>
       <div id="ejesConf"></div>
       <p class="small" id="sumaIdeal"></p>
+      <div id="ejesApagados"></div>
       <button class="btn full" id="btnAddEje">+ Agregar eje</button>
       <button class="btn pri full" id="btnGuardarConf">Guardar configuración</button>
     </div>
@@ -312,7 +313,7 @@ function porDefecto(){
         {id:'hogar',nombre:'Hogar',color:'#2f7fc1',ideal:22,palabras:'mercado, supermercado, exito, d1, ara, olimpica, jumbo, carulla, makro, colsubsidio, servicios, luz, agua, gas, internet, celular, administracion, arriendo, aseo, drogueria, farmacia, casa'},
         {id:'deudas',nombre:'Deudas',color:'#b23b3b',ideal:30,palabras:'tarjeta, hipoteca, hipotecario, credito, cuota, prestamo, banco, abono'},
         {id:'transporte',nombre:'Transporte',color:'#d98a1c',ideal:10,palabras:'peaje, gasolina, tanqueo, tanquee, parqueadero, taxi, bus, soat, lavada, aceite, mecanico, llantas, carro, tecnomecanica, eds, terpel, primax, texaco, gasolinera, estacion'},
-        {id:'proyectos',nombre:'Proyectos',color:'#7a5bd1',ideal:10,palabras:'madera, cuerdas, herramienta, herramientas, luteria, lutheria, curso, laca, barniz, pegante, lija, laser, estampado, vinilo, taller'},
+        {id:'proyectos',nombre:'Proyectos',color:'#7a5bd1',ideal:10,palabras:''},
         {id:'social',nombre:'Vida social',color:'#1f9e7e',ideal:13,palabras:'comida, almuerzo, cena, restaurante, taqueria, pizzeria, rappi, panaderia, bar, burger, cerveza, trago, cine, salida, paseo, cafe, tinto, invitacion, regalo, domicilio, gusto, ropa'},
         {id:'ahorro',nombre:'Ahorro',color:'#5f8f2a',ideal:10,palabras:'ahorro, ahorre, cdt, bolsillo, inversion'}
       ]
@@ -331,6 +332,7 @@ function guardarLocal(){ try{ localStorage.setItem(CLAVE, JSON.stringify(D)); }c
 function guardar(){ D._ts=Date.now(); guardarLocal(); programarSubida(); }
 
 /* ---------- nube cifrada ---------- */
+let nubeLista=false, bienvenidaVista=false;
 let NUBE=null; try{ NUBE=JSON.parse(localStorage.getItem('balance_nube2')||'null'); }catch(e){}
 let LLAVE=null, llavesPend=null, llavesRemotas=null;
 let subidaT=null, subiendo=false, pendiente=false;
@@ -368,6 +370,7 @@ const horaYa = () => new Date().toLocaleTimeString('es-CO',{hour:'2-digit',minut
 function programarSubida(){ if(!NUBE||!LLAVE) return; pendiente=true; clearTimeout(subidaT); subidaT=setTimeout(subir,1200); }
 async function subir(){
   if(!NUBE||!LLAVE||subiendo) return;
+  nubeLista=true;
   subiendo=true; pendiente=false;
   try{
     const extra={datos:await cifrar(D)}; if(llavesPend) extra.llaves=llavesPend;
@@ -388,7 +391,7 @@ async function bajar(){
   if(r.datos){
     let remoto; try{ remoto=await descifrar(r.datos); }catch(e){ LLAVE=null; try{ localStorage.removeItem('balance_llave'); }catch(x){} return modalPedirClave(r); }
     if((remoto._ts||0)<(D._ts||0)){ await subir(); if(r.bandeja&&r.bandeja.length) procesarBandeja(r.bandeja); return; }
-    try{ D=remoto; D.movs=D.movs||[];D.ajustes=D.ajustes||[];D.pactos=D.pactos||[];D.metas=D.metas||[];D.pendientes=D.pendientes||[];D.config.comercios=D.config.comercios||{};D.config.ignorar=D.config.ignorar||[]; guardarLocal(); render(); estadoNube('Sincronizado y cifrado · '+horaYa()); }
+    try{ nubeLista=true; D=remoto; D.movs=D.movs||[];D.ajustes=D.ajustes||[];D.pactos=D.pactos||[];D.metas=D.metas||[];D.pendientes=D.pendientes||[];D.config.comercios=D.config.comercios||{};D.config.ignorar=D.config.ignorar||[]; guardarLocal(); render(); estadoNube('Sincronizado y cifrado · '+horaYa()); }
     catch(e){ LLAVE=null; try{ localStorage.removeItem('balance_llave'); }catch(x){} return modalPedirClave(r); }
   } else await subir();
   if(r.bandeja&&r.bandeja.length) procesarBandeja(r.bandeja);
@@ -571,7 +574,7 @@ cargar();
 let mesVista = mesDe(hoyISO());
 
 /* ---------- cálculos ---------- */
-const ejeById = id => D.config.ejes.find(e=>e.id===id);
+const ejeById = id => D.config.ejes.find(e=>e.id===id)||(D.config.ejesApagados||[]).find(e=>e.id===id);
 function ingresosMes(m){
   return D.config.ingresoMensual + D.movs.filter(x=>x.tipo==='ingreso'&&mesDe(x.fecha)===m).reduce((s,x)=>s+x.monto,0);
 }
@@ -1417,6 +1420,7 @@ function render(){
   renderPendientes();
   renderMetas();
   renderConf();
+  setTimeout(revisarBienvenida,50);
 }
 
 function dibujarRadar(labels, ideal, real){
@@ -1444,18 +1448,177 @@ function renderConf(){
   pintarEjesConf();
   pintarConexion();
 }
+function ejeApagadoPara(t){
+  const s=' '+norm(t).replace(/[^a-z0-9ñ ]/g,' ')+' ';
+  return (D.config.ejesApagados||[]).find(e=>(e.palabras||'').split(',').map(x=>norm(x)).filter(Boolean).some(p=>s.includes(' '+p+' ')));
+}
+function repartoLibre(ejes, libre, modo, destino){
+  const out=ejes.map(e=>({...e}));
+  if(!libre) return out;
+  if(modo==='uno'){ const d=out.find(e=>e.id===destino)||out[0]; d.ideal=Math.round((Number(d.ideal)+libre)*10)/10; return out; }
+  const tot=out.reduce((a,e)=>a+Number(e.ideal),0)||out.length;
+  let usado=0; out.forEach((e,i)=>{ const add=i===out.length-1?Math.round((libre-usado)*10)/10:Math.round(libre*(tot===out.length&&!out.some(x=>x.ideal)?1/out.length:Number(e.ideal)/tot)*10)/10; usado+=add; e.ideal=Math.round((Number(e.ideal)+add)*10)/10; });
+  return out;
+}
+function modalQuitarEje(id){
+  const e=D.config.ejes.find(x=>x.id===id); if(!e) return;
+  const otros=D.config.ejes.filter(x=>x.id!==id);
+  const nMovs=D.movs.filter(m=>m.eje===id).length;
+  const libre=Number(e.ideal)||0, ing=D.config.ingresoMensual||0;
+  const ahorro=otros.find(x=>x.id==='ahorro')||otros.find(x=>/ahorro/i.test(x.nombre));
+  const ops=o=>o.map(x=>`<option value="${x.id}">${esc(x.nombre)}</option>`).join('');
+  abrirModal(`<h3>Quitar “${esc(e.nombre)}”</h3>
+    <label class="check"><input type="radio" name="qeModo" value="apagar" checked> <span><b>Apagarlo</b> (recomendado)<br><span class="small">Sale de tu figura y de tus porcentajes, pero guarda su historial y lo que aprendió. Lo puedes volver a prender.</span></span></label>
+    <label class="check"><input type="radio" name="qeModo" value="eliminar"> <span><b>Eliminarlo</b><br><span class="small">${nMovs?`Tiene ${nMovs} ${nMovs===1?'movimiento':'movimientos'}: los pasamos a otro eje para que tus meses pasados queden bien.`:'No tiene movimientos anotados.'}</span></span></label>
+    ${nMovs?`<div id="qeDest" style="display:none"><label for="qeMovs">¿A qué eje pasan esos ${nMovs} movimientos?</label><select id="qeMovs">${ops(otros)}</select></div>`:''}
+    ${libre?`<p style="margin:14px 0 4px">Se liberan <b>${pct(libre)}</b> de tus ingresos${ing?` (${fmt(Math.round(ing*libre/100))})`:''}. ¿A dónde los mandamos?</p>
+    ${ahorro?`<label class="check"><input type="radio" name="qeLib" value="ahorro" checked> A ${esc(ahorro.nombre)} (recomendado)</label>`:''}
+    <label class="check"><input type="radio" name="qeLib" value="uno" ${ahorro?'':'checked'}> A otro eje</label>
+    <div id="qeUnoBox" style="display:none"><select id="qeUno">${ops(otros)}</select></div>
+    <label class="check"><input type="radio" name="qeLib" value="todos"> Repartirlo entre todos</label>
+    <div id="qePrev" class="small" style="margin-top:10px"></div>`:''}
+    <button class="btn pri full" id="qeOk" style="margin-top:12px">Confirmar</button><button class="btn full" id="qeNo">Cancelar</button>`);
+  const modo=()=>document.querySelector('input[name=qeModo]:checked').value;
+  const lib=()=>{ const x=document.querySelector('input[name=qeLib]:checked'); return x?x.value:'todos'; };
+  const nuevos=()=>{ const l=lib(); return repartoLibre(otros,libre,l==='todos'?'todos':'uno',l==='ahorro'?ahorro.id:($('qeUno')?$('qeUno').value:'')); };
+  const pintar=()=>{
+    if($('qeDest')) $('qeDest').style.display=modo()==='eliminar'?'':'none';
+    if($('qeUnoBox')) $('qeUnoBox').style.display=lib()==='uno'?'':'none';
+    if($('qePrev')) $('qePrev').innerHTML='Así quedaría tu reparto: '+nuevos().map(x=>`${esc(x.nombre)} <b>${pct(x.ideal)}</b>`).join(' · ');
+    $('qeOk').textContent=modo()==='apagar'?'Apagar eje':'Eliminar eje';
+  };
+  document.querySelectorAll('input[name=qeModo],input[name=qeLib]').forEach(x=>x.onchange=pintar); if($('qeUno')) $('qeUno').onchange=pintar; pintar();
+  $('qeNo').onclick=cerrarModal;
+  $('qeOk').onclick=()=>{
+    const m=modo();
+    if(m==='eliminar'&&!confirm(`¿Seguro que quieres eliminar “${e.nombre}”? Esto no se puede deshacer.`)) return;
+    const nv=nuevos();
+    D.config.ejes=D.config.ejes.filter(x=>x.id!==id).map(x=>{ const n=nv.find(y=>y.id===x.id); x.ideal=n?n.ideal:x.ideal; return x; });
+    if(m==='apagar'){ D.config.ejesApagados=D.config.ejesApagados||[]; D.config.ejesApagados.push({...e,ideal:0,apagadoEn:hoyISO()}); }
+    else {
+      const dest=$('qeMovs')?$('qeMovs').value:null;
+      if(dest){ D.movs.forEach(x=>{ if(x.eje===id) x.eje=dest; }); }
+      (D.pendientes||[]).forEach(x=>{ if(x.ejeSug===id) x.ejeSug=dest||''; });
+      (D.recurrentes||[]).forEach(x=>{ if(x.eje===id) x.eje=dest||otros[0].id; });
+      Object.keys(D.config.comercios||{}).forEach(k=>{ if(D.config.comercios[k]===id){ if(dest) D.config.comercios[k]=dest; else delete D.config.comercios[k]; } });
+    }
+    pactar(`${m==='apagar'?'Apagué':'Eliminé'} el eje ${e.nombre}${libre?`; su ${pct(libre)} quedó así: `+nv.map(x=>`${x.nombre} ${pct(x.ideal)}`).join(', '):''}.`);
+    guardar(); cerrarModal(); confBorrador=null; document.activeElement&&document.activeElement.blur(); render();
+    toast(m==='apagar'?`${e.nombre} quedó apagado`:`${e.nombre} quedó eliminado`);
+  };
+}
+function revisarBienvenida(){
+  if(bienvenidaVista||D.config.bienvenida||window.__sinBienvenida) return;
+  if(D.config.ingresoMensual>0||D.movs.length||(D.metas||[]).length){ D.config.bienvenida=true; return; }
+  if(NUBE&&!nubeLista) return;
+  if($('modalFondo').classList.contains('act')) return;
+  bienvenidaVista=true; abrirBienvenida();
+}
+function abrirBienvenida(){
+  const base=porDefecto().config;
+  const st={paso:1, ing:0, dia:'', sel:Object.fromEntries(base.ejes.map(e=>[e.id,true])), propios:[], proyecto:'', colchon:5, ideales:null};
+  let radarB=null;
+  const ejesElegidos=()=>{
+    const l=base.ejes.filter(e=>st.sel[e.id]).map(e=>({...e}));
+    const pr=l.find(e=>e.id==='proyectos'); if(pr){ if(st.proyecto) pr.nombre=st.proyecto; }
+    return l.concat(st.propios.map(p=>({...p})));
+  };
+  const proponer=()=>{
+    const l=ejesElegidos(); const pesos=l.map(e=>Number(e.ideal)||5); const tot=pesos.reduce((a,b)=>a+b,0)||1; const meta=100-st.colchon;
+    let usado=0; st.ideales={}; l.forEach((e,i)=>{ const v=i===l.length-1?meta-usado:Math.round(pesos[i]/tot*meta); usado+=v; st.ideales[e.id]=v; });
+  };
+  const puntos=()=>`<div class="small" style="text-align:center;margin-bottom:8px">Paso ${st.paso} de 4</div>`;
+  const pintar=()=>{
+    if(radarB){ radarB.destroy(); radarB=null; }
+    let h=puntos();
+    if(st.paso===1){
+      h+=`<h3>Bienvenido a Balance</h3><p class="small">Unas preguntas rápidas para armar tu plan. Lo puedes cambiar después en Ajustes.</p>
+        <label for="bvIng">¿Cuánto te llega al mes, ya con los descuentos?</label><input id="bvIng" inputmode="numeric" value="${st.ing?st.ing.toLocaleString('es-CO'):''}" placeholder="$ 0">
+        <label for="bvDia">¿Qué día más o menos te pagan?</label><input id="bvDia" inputmode="numeric" value="${st.dia}" placeholder="Ej. 30">
+        <p class="small" id="bvErr" style="color:var(--bad)"></p>
+        <button class="btn pri full" id="bvSig">Siguiente</button><button class="btn full" id="bvSaltar">Lo hago después</button>`;
+    } else if(st.paso===2){
+      h+=`<h3>Tus ejes</h3><p class="small">Son las partes en que repartes tu plata. Apaga las que no apliquen para ti y agrega las tuyas.</p>
+        <div class="chips" style="flex-wrap:wrap">${base.ejes.map(e=>`<button data-bvej="${e.id}" class="${st.sel[e.id]?'on':''}">${esc(e.nombre)}</button>`).join('')}${st.propios.map((p,i)=>`<button class="on" data-bvprop="${i}">${esc(p.nombre)} ✕</button>`).join('')}</div>
+        <div class="fila"><input id="bvNuevo" placeholder="Otro eje, ej. Mascotas"><button class="btn" id="bvAdd" style="flex:0 0 auto">Agregar</button></div>
+        <p class="small" id="bvErr" style="color:var(--bad)"></p>
+        <button class="btn pri full" id="bvSig">Siguiente</button><button class="btn full" id="bvAtras">Atrás</button>`;
+    } else if(st.paso===3){
+      h+=`<h3>Tu proyecto</h3><p class="small">¿Tienes un proyecto personal al que le quieras meter plata? Puede ser un estudio, un emprendimiento, un viaje…</p>
+        <label for="bvPro">¿Cómo se llama?</label><input id="bvPro" value="${esc(st.proyecto)}" placeholder="Ej. Maestría, Emprendimiento, Viaje">
+        <button class="btn pri full" id="bvSig">Siguiente</button><button class="btn full" id="bvNoPro">No tengo proyecto</button><button class="btn full" id="bvAtras">Atrás</button>`;
+    } else {
+      if(!st.ideales) proponer();
+      const l=ejesElegidos(), suma=l.reduce((a,e)=>a+(st.ideales[e.id]||0),0)+st.colchon;
+      h+=`<h3>Tus porcentajes</h3><p class="small">Te propongo este reparto de tu ingreso. Ajústalo a tu realidad: entre todo debe sumar 100%.</p>
+        <div style="position:relative;height:210px"><canvas id="bvRadar"></canvas></div>
+        ${l.map(e=>`<div class="fila" style="align-items:center;margin-top:6px"><span style="flex:1"><span class="dot" style="background:${e.color}"></span> ${esc(e.nombre)}</span><input data-bvpct="${e.id}" inputmode="decimal" value="${st.ideales[e.id]||0}" style="flex:0 0 70px"><span class="small" style="flex:0 0 18px">%</span></div>`).join('')}
+        <div class="fila" style="align-items:center;margin-top:6px"><span style="flex:1">Colchón de imprevistos</span><input id="bvCol" inputmode="decimal" value="${st.colchon}" style="flex:0 0 70px"><span class="small" style="flex:0 0 18px">%</span></div>
+        <p id="bvSuma" style="margin:10px 0 4px">Suma: <b style="color:${suma===100?'var(--ok)':'var(--bad)'}">${pct(suma)}</b>${suma===100?'':suma>100?' · te pasas':' · te sobra'}</p>
+        ${suma!==100?'<button class="btn full" id="bvCuadrar">Ajustar para que sume 100%</button>':''}
+        <button class="btn pri full" id="bvFin" style="margin-top:6px">Empezar</button><button class="btn full" id="bvAtras">Atrás</button>`;
+    }
+    abrirModal(h);
+    const atras=$('bvAtras'); if(atras) atras.onclick=()=>{ st.paso=st.paso===4&&!st.sel.proyectos?2:st.paso-1; pintar(); };
+    if(st.paso===1){
+      $('bvIng').oninput=()=>{ const n=numDe($('bvIng').value); $('bvIng').value=n?n.toLocaleString('es-CO'):''; };
+      $('bvSaltar').onclick=cerrarModal;
+      $('bvSig').onclick=()=>{ st.ing=numDe($('bvIng').value); st.dia=String(Math.min(31,numDe($('bvDia').value))||''); if(!st.ing){ $('bvErr').textContent='Escribe cuánto te llega al mes.'; return; } st.paso=2; pintar(); };
+    } else if(st.paso===2){
+      document.querySelectorAll('[data-bvej]').forEach(b=>b.onclick=()=>{ st.sel[b.dataset.bvej]=!st.sel[b.dataset.bvej]; st.ideales=null; pintar(); });
+      document.querySelectorAll('[data-bvprop]').forEach(b=>b.onclick=()=>{ st.propios.splice(Number(b.dataset.bvprop),1); st.ideales=null; pintar(); });
+      const add=()=>{ const n=$('bvNuevo').value.trim(); if(!n) return; const cols=['#c25b8a','#3f8f9c','#8a6d3b','#6d7f2a','#5a6bb0']; st.propios.push({id:'eje'+uid(),nombre:n,color:cols[st.propios.length%cols.length],ideal:5,palabras:norm(n)}); st.ideales=null; pintar(); };
+      $('bvAdd').onclick=add; $('bvNuevo').onkeydown=e=>{ if(e.key==='Enter') add(); };
+      $('bvSig').onclick=()=>{ if(ejesElegidos().length<3){ $('bvErr').textContent='Escoge al menos 3 ejes para que se arme la figura.'; return; } st.paso=st.sel.proyectos?3:4; pintar(); };
+    } else if(st.paso===3){
+      $('bvSig').onclick=()=>{ st.proyecto=$('bvPro').value.trim(); st.paso=4; pintar(); };
+      $('bvNoPro').onclick=()=>{ st.sel.proyectos=false; st.proyecto=''; st.ideales=null; if(ejesElegidos().length<3){ st.sel.proyectos=true; toast('Necesitas al menos 3 ejes: agrega otro en el paso anterior'); return; } st.paso=4; pintar(); };
+    } else {
+      const l=ejesElegidos();
+      const dibujar=()=>{ if(typeof Chart==='undefined') return; const vals=l.map(e=>st.ideales[e.id]||0), tope=Math.max(10,Math.ceil(Math.max(...vals)/10)*10);
+        const d={labels:l.map(e=>e.nombre),datasets:[{data:vals,borderColor:'#1f9e7e',backgroundColor:'rgba(31,158,126,0.12)',borderDash:[6,4],borderWidth:2,pointRadius:3,pointBackgroundColor:'#1f9e7e'}]};
+        const o={responsive:true,maintainAspectRatio:false,animation:false,plugins:{legend:{display:false}},scales:{r:{min:0,max:tope,ticks:{display:false},pointLabels:{font:{size:11}}}}};
+        if(radarB){ radarB.data=d; radarB.options=o; radarB.update(); } else radarB=new Chart($('bvRadar'),{type:'radar',data:d,options:o}); };
+      dibujar();
+      const suma=()=>{ const t=l.reduce((a,e)=>a+(st.ideales[e.id]||0),0)+st.colchon; $('bvSuma').innerHTML=`Suma: <b style="color:${t===100?'var(--ok)':'var(--bad)'}">${pct(t)}</b>${t===100?'':t>100?' · te pasas':' · te sobra'}`; return t; };
+      document.querySelectorAll('[data-bvpct]').forEach(inp=>inp.oninput=()=>{ st.ideales[inp.dataset.bvpct]=Number(inp.value.replace(',','.'))||0; suma(); dibujar(); });
+      $('bvCol').oninput=()=>{ st.colchon=Number($('bvCol').value.replace(',','.'))||0; suma(); };
+      if($('bvCuadrar')) $('bvCuadrar').onclick=()=>{ proponerDesde(); pintar(); };
+      const proponerDesde=()=>{ const meta=100-st.colchon, tot=l.reduce((a,e)=>a+(st.ideales[e.id]||0),0)||1; let usado=0; l.forEach((e,i)=>{ const v=i===l.length-1?Math.round((meta-usado)*10)/10:Math.round((st.ideales[e.id]||0)/tot*meta); usado+=v; st.ideales[e.id]=v; }); };
+      $('bvFin').onclick=()=>{
+        if(Math.abs(suma()-100)>0.5){ proponerDesde(); pintar(); toast('Ajusté los porcentajes para que sumen 100%'); return; }
+        const fin=ejesElegidos().map(e=>({...e,ideal:st.ideales[e.id]||0,palabras:e.id==='proyectos'?'':e.palabras}));
+        D.config.ejes=fin;
+        D.config.ejesApagados=base.ejes.filter(e=>!fin.find(x=>x.id===e.id)).map(e=>({...e,ideal:0,palabras:e.id==='proyectos'?'':e.palabras}));
+        D.config.ingresoMensual=st.ing; D.config.colchonPct=st.colchon; if(st.dia) D.config.diaPago=Number(st.dia); D.config.bienvenida=true;
+        pactar(`Arranqué mi plan: ${fin.map(e=>`${e.nombre} ${pct(e.ideal)}`).join(', ')} y colchón ${pct(st.colchon)}.`);
+        guardar(); cerrarModal(); confBorrador=null; render(); toast('¡Listo! Ya puedes anotar tus gastos');
+      };
+    }
+  };
+  pintar();
+}
 function pintarEjesConf(){
   $('ejesConf').innerHTML=confBorrador.ejes.map((e,i)=>`<div class="ejeconf">
-    <div class="fila"><input data-k="nombre" data-i="${i}" value="${esc(e.nombre)}" aria-label="Nombre del eje"><input type="color" data-k="color" data-i="${i}" value="${e.color}" style="flex:0 0 52px;padding:2px;height:44px" aria-label="Color"></div>
-    <div class="fila" style="margin-top:6px"><label style="margin:0;flex:0 0 auto">% ideal</label><input data-k="ideal" data-i="${i}" inputmode="decimal" value="${String(e.ideal).replace('.',',')}" style="flex:0 0 90px"><button class="btn peq danger" data-quitar="${i}" style="flex:0 0 auto">Quitar</button></div>
-    <label>Palabras que lo identifican</label><textarea data-k="palabras" data-i="${i}">${esc(e.palabras)}</textarea></div>`).join('');
+    <div class="fila"><input data-k="nombre" data-i="${i}" value="${esc(e.nombre)}" aria-label="Nombre del eje"><input type="color" data-k="color" data-i="${i}" value="${e.color}" style="flex:0 0 52px;padding:2px;height:44px" aria-label="Color"><button class="btn peq" data-quitar="${i}" style="flex:0 0 auto;font-size:18px;padding:6px 10px" aria-label="Quitar eje ${esc(e.nombre)}">🗑</button></div>
+    <div class="fila" style="margin-top:6px"><label style="margin:0;flex:0 0 auto">% ideal</label><input data-k="ideal" data-i="${i}" inputmode="decimal" value="${String(e.ideal).replace('.',',')}" style="flex:0 0 90px"></div>
+    <details style="margin-top:6px"><summary class="small">Palabras que lo identifican (opcional)</summary><textarea data-k="palabras" data-i="${i}" style="margin-top:6px">${esc(e.palabras)}</textarea></details></div>`).join('');
   $('ejesConf').querySelectorAll('[data-k]').forEach(inp=>inp.oninput=()=>{
     const e=confBorrador.ejes[inp.dataset.i], k=inp.dataset.k;
     e[k]=k==='ideal'?Number(inp.value.replace(',','.'))||0:inp.value; sumaIdeal();
   });
   $('ejesConf').querySelectorAll('[data-quitar]').forEach(b=>b.onclick=()=>{
     if(confBorrador.ejes.length<=3){ toast('Necesitas al menos 3 ejes para la figura'); return; }
-    confBorrador.ejes.splice(Number(b.dataset.quitar),1); pintarEjesConf();
+    const e=confBorrador.ejes[Number(b.dataset.quitar)];
+    if(!D.config.ejes.find(x=>x.id===e.id)){ confBorrador.ejes.splice(Number(b.dataset.quitar),1); pintarEjesConf(); return; }
+    modalQuitarEje(e.id);
+  });
+  const ap=D.config.ejesApagados||[];
+  $('ejesApagados').innerHTML=ap.length?`<p class="small" style="margin:12px 0 4px"><b>Ejes apagados</b> · guardan su historial</p>`+ap.map(e=>`<div class="fila" style="align-items:center;margin-top:4px"><span style="flex:1"><span class="dot" style="background:${e.color}"></span> ${esc(e.nombre)}</span><button class="btn peq" data-prender="${e.id}" style="flex:0 0 auto">Prender</button></div>`).join(''):'';
+  $('ejesApagados').querySelectorAll('[data-prender]').forEach(b=>b.onclick=()=>{
+    const e=ap.find(x=>x.id===b.dataset.prender); D.config.ejesApagados=ap.filter(x=>x!==e); e.ideal=0; delete e.apagadoEn; D.config.ejes.push(e);
+    pactar(`Volví a prender el eje ${e.nombre}.`); guardar(); confBorrador=null; document.activeElement&&document.activeElement.blur(); render();
+    toast(`${e.nombre} está prendido otra vez: ponle su % ideal y guarda`);
   });
   sumaIdeal();
 }
@@ -1636,6 +1799,7 @@ function procesar(texto, auto, fechaDada){
     return responder(registrar({fecha:F,tipo:r.tipo,monto:r.monto,eje:r.eje,nota:r.nota,imprevisto:r.imprevisto,conAhorro:r.conAhorro&&r.tipo==='gasto'},false)+(r.montoAprendido?' (Usé el mismo valor de la última vez.)':''));
   }
   if(auto) decir('No supe a qué eje va. Te pregunto en la app.');
+  const apg=ejeApagadoPara(texto); if(apg) burbuja('app',`Esto parece de <b>${esc(apg.nombre)}</b>, que tienes apagado. Escoge otro eje, o préndelo de nuevo en Ajustes → Tus ejes.`);
   preguntarEje(r, id=>{
     const ap=aprender(r.nota,id);
     responder(registrar({fecha:F,tipo:'gasto',monto:r.monto,eje:id,nota:r.nota,imprevisto:r.imprevisto,conAhorro:r.conAhorro},false)+ap);
