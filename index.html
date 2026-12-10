@@ -1051,12 +1051,17 @@ function modalRecurrente(r){
       <p class="small">Con saldo y tasa, la deuda aparece en Metas y ves cuándo terminas. Si refinancias, cambia aquí el valor, las cuotas, el saldo y la tasa.</p>
     </div>
     <div id="rcIng"><label class="check"><input type="checkbox" id="rcEnIng" ${r.enIngreso?'checked':''}> Ya está descontado del ingreso que escribí en Ajustes</label>
-      <p class="small" style="margin-top:4px">Si lo marcas, la app suma este valor a tu ingreso, para que el ingreso sea lo que te pagan antes del descuento y el pago no se cuente doble.</p></div>
+      <p class="small" style="margin-top:4px">Si lo marcas, la app suma este valor a tu ingreso, para que el ingreso sea lo que te pagan antes del descuento y el pago no se cuente doble.</p>
+      <p class="small" id="rcIngPrev" style="margin-top:4px"></p></div>
     <p class="small" id="rcErr" style="color:var(--bad)"></p>
     <button class="btn pri full" id="rcOk">${nuevo?'Agregar':'Guardar cambios'}</button><button class="btn full" id="rcNo">Cancelar</button>`);
   const ver=()=>{ const t=$('rcTipo').value; $('rcSusc').style.display=t==='suscripcion'?'':'none'; $('rcCred').style.display=t==='suscripcion'?'none':''; $('rcIng').style.display=t==='libranza'?'':'none';
     if(nuevo){ $('rcEje').value=t==='suscripcion'?'social':'deudas'; } };
-  $('rcTipo').onchange=ver; ver();
+  const prevIng=()=>{ const el=$('rcIngPrev'); if(!el) return; const ya=$('rcEnIng').checked, mon=numDe($('rcVal').value), ant=nuevo?0:(r.monto||0), ing=D.config.ingresoMensual||0;
+    let nuevoIng=ing; if(ya&&!r.enIngreso) nuevoIng=ing+mon; else if(!ya&&r.enIngreso) nuevoIng=Math.max(0,ing-ant); else if(ya&&r.enIngreso) nuevoIng=ing+mon-ant;
+    el.innerHTML=nuevoIng===ing?`Tu ingreso en Ajustes sigue en <b>${fmt(ing)}</b>.`:`<b style="color:var(--warn)">Al guardar, tu ingreso en Ajustes pasa de ${fmt(ing)} a ${fmt(nuevoIng)}.</b> Si ese no es tu ingreso real, toca Cancelar.`; };
+  $('rcEnIng').onchange=prevIng; $('rcVal').addEventListener('input',prevIng);
+  $('rcTipo').onchange=ver; ver(); prevIng();
   ['rcVal','rcSal'].forEach(id=>$(id).oninput=()=>{ const n=numDe($(id).value); $(id).value=n?n.toLocaleString('es-CO'):''; });
   $('rcNo').onclick=cerrarModal;
   $('rcOk').onclick=()=>{
