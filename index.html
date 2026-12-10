@@ -298,7 +298,10 @@ const mesCal = f => String(f).slice(0,7);
 function etiquetaCiclo(c){ return Number(c.slice(8,10))>=15 ? sumarMes(mesCal(c),1) : mesCal(c); }
 function inicioCiclo(f){ const cs=(typeof D!=='undefined'&&D&&D.ciclos)||[]; let ini=null; for(const c of cs) if(c<=f&&(!ini||c>ini)) ini=c; return ini; }
 const tipoIng=()=>((typeof D!=='undefined'&&D&&D.config&&D.config.tipoIngreso)||'fijo')==='variable'?'variable':'fijo';
-function mesDe(f){ f=String(f).slice(0,10); if(tipoIng()==='variable') return mesCal(f); const ini=inicioCiclo(f); return ini?etiquetaCiclo(ini):mesCal(f); }
+function mesDe(f){ f=String(f).slice(0,10); if(tipoIng()==='variable') return mesCal(f); const ini=inicioCiclo(f); if(!ini) return mesCal(f);
+  if((new Date(f+'T12:00:00')-new Date(ini+'T12:00:00'))/86400000>40){ const d=Number(ini.slice(8,10)), df=Number(f.slice(8,10));
+    return d>=15?(df>=d?sumarMes(mesCal(f),1):mesCal(f)):(df>=d?mesCal(f):sumarMes(mesCal(f),-1)); }
+  return etiquetaCiclo(ini); }
 function iniciarCiclo(fecha){
   D.ciclos=D.ciclos||[];
   const f=fecha.slice(0,10);
@@ -587,7 +590,7 @@ cargar();
 let mesVista = mesDe(hoyISO());
 
 /* ---------- cálculos ---------- */
-const ejeById = id => D.config.ejes.find(e=>e.id===id)||(D.config.ejesApagados||[]).find(e=>e.id===id);
+const ejeById = id => id==='_todos'?{id:'_todos',nombre:'todos tus ejes',color:'var(--muted)',ideal:D.config.ejes.filter(e=>e.id!=='programados').reduce((a,e)=>a+Number(e.ideal),0)}:D.config.ejes.find(e=>e.id===id)||(D.config.ejesApagados||[]).find(e=>e.id===id);
 function baseMes(m){ return D.config.ingresoMensual||0; }
 function ingresosMes(m){
   return (tipoIng()==='variable'?0:D.config.ingresoMensual) + D.movs.filter(x=>x.tipo==='ingreso'&&mesDe(x.fecha)===m).reduce((s,x)=>s+x.monto,0);
@@ -721,7 +724,15 @@ function modalCambioIngreso(viejo,nuevo,alFinal,cancelar){
 const FRECS={0:'Una sola vez',6:'Cada 6 meses',12:'Cada año'};
 function ejeProg(){ let e=D.config.ejes.find(x=>x.id==='programados'); if(!e){ e={id:'programados',nombre:'Gastos programados',color:'#8a6d3b',ideal:0,palabras:''}; D.config.ejes.push(e); } return e; }
 function pctDe(pesos){ const I=D.config.ingresoMensual||0; return I?r1(pesos/I*100):0; }
-function moverPct(desde,hacia,pc){ const a=D.config.ejes.find(e=>e.id===desde), b=D.config.ejes.find(e=>e.id===hacia); if(!a||!b||!pc) return true; if(a.ideal-pc< -0.001) return false; a.ideal=r1(a.ideal-pc); b.ideal=r1(b.ideal+pc); return true; }
+function moverPct(desde,hacia,pc){
+  if(desde==='_todos'||hacia==='_todos'){
+    if(!pc) return true; const otro=desde==='_todos'?hacia:desde, signo=desde==='_todos'?1:-1, b=D.config.ejes.find(e=>e.id===otro);
+    const lista=D.config.ejes.filter(e=>e.id!=='programados'&&e.id!==otro), tot=lista.reduce((a,e)=>a+Number(e.ideal),0); if(!b||!tot) return false;
+    if(signo===1&&tot-pc< -0.001) return false; if(signo===-1&&b.ideal-pc< -0.001) return false;
+    let usado=0; lista.forEach((e,i)=>{ const q=i===lista.length-1?r1(pc-usado):r1(pc*e.ideal/tot); usado=r1(usado+q); e.ideal=r1(e.ideal-signo*q); });
+    b.ideal=r1(b.ideal+signo*pc); return !lista.some(e=>e.ideal< -0.001);
+  }
+  const a=D.config.ejes.find(e=>e.id===desde), b=D.config.ejes.find(e=>e.id===hacia); if(!a||!b||!pc) return true; if(a.ideal-pc< -0.001) return false; a.ideal=r1(a.ideal-pc); b.ideal=r1(b.ideal+pc); return true; }
 function cuotaProg(valor,apartado,fecha){ const n=Math.max(1,mesesEntre(mesDe(hoyISO()),mesDe(fecha))); return Math.max(0,Math.ceil((valor-apartado)/n/100)*100); }
 function actualizarProgramados(){
   D.programados=D.programados||[]; const hoy=hoyISO(), P=mesDe(hoy); let cambio=false;
@@ -786,19 +797,28 @@ function modalProgramado(g){
     <label for="gpFec">¿Cuándo hay que pagarlo?</label><input id="gpFec" type="date" value="${g.fecha}">
     <label for="gpFrec">¿Cada cuánto se repite?</label><select id="gpFrec">${Object.entries(FRECS).map(([k,v])=>`<option value="${k}" ${Number(k)===g.frec?'selected':''}>${v}</option>`).join('')}</select>
     ${nuevo?`<label for="gpAp">¿Ya tienes algo apartado? (opcional)</label><input id="gpAp" inputmode="numeric" placeholder="$ 0">
-    <label for="gpEje">¿De qué eje sale la cuota mensual?</label><select id="gpEje">${ejes.map(e=>`<option value="${e.id}">${esc(e.nombre)}</option>`).join('')}</select>`:''}
+    <label for="gpEje">¿De qué eje sale la cuota mensual?</label><select id="gpEje">${ejes.map(e=>`<option value="${e.id}">${esc(e.nombre)}</option>`).join('')}<option value="_todos">De todos los ejes, en proporción</option></select>`:''}
     <p class="small" id="gpPrev" style="margin-top:10px"></p><p class="small" id="gpErr" style="color:var(--bad)"></p>
+    <button class="btn full" id="gpAjustar" style="display:none;margin-bottom:8px">Ajustar mis ejes aquí</button>
+    <div id="gpEjes" style="display:none;margin-bottom:10px"></div>
     <button class="btn pri full" id="gpOk">${nuevo?'Programar':'Guardar cambios'}</button>${nuevo?'':`<button class="btn full danger" id="gpDel" style="margin-top:6px">Eliminar</button>`}<button class="btn full" id="gpNo">Cancelar</button>`);
   ['gpVal','gpAp'].forEach(id=>{ if($(id)) $(id).addEventListener('input',()=>{ const n=numDe($(id).value); $(id).value=n?n.toLocaleString('es-CO'):''; }); });
   const datos=()=>({nombre:$('gpNom').value.trim(),valor:numDe($('gpVal').value),fecha:$('gpFec').value,frec:Number($('gpFrec').value),ap:nuevo?numDe($('gpAp').value):g.apartado,eje:nuevo?$('gpEje').value:g.ejeOrigen});
-  const prev=()=>{ const d=datos(); $('gpErr').textContent='';
+  let copia=null;
+  const sumaCopia=()=>copia?r1(copia.reduce((a,e)=>a+e.ideal,0)+(Number(D.config.colchonPct)||0)+((D.config.ejes.find(e=>e.id==='programados')||{}).ideal||0)):100;
+  const pintarCopia=()=>{ $('gpEjes').innerHTML=`<p class="small" style="margin:0 0 4px">Baja algún eje para hacerle espacio a la cuota. Todo debe seguir sumando 100%.</p>`+copia.map((e,i)=>`<div class="fila" style="align-items:center;margin-top:4px"><span style="flex:1"><span class="dot" style="background:${e.color}"></span> ${esc(e.nombre)}</span><input data-gpi="${i}" inputmode="decimal" value="${String(e.ideal).replace('.',',')}" style="flex:0 0 76px"><span class="small" style="flex:0 0 16px">%</span></div>`).join('')+`<p class="small" id="gpSuma" style="margin:6px 0 0"></p>`;
+    document.querySelectorAll('[data-gpi]').forEach(inp=>inp.oninput=()=>{ copia[Number(inp.dataset.gpi)].ideal=Number(inp.value.replace(',','.'))||0; sumaGp(); prev(); }); sumaGp(); };
+  const sumaGp=()=>{ const t=sumaCopia(); if($('gpSuma')) $('gpSuma').innerHTML=`Suma con colchón${(D.config.ejes.find(e=>e.id==='programados')||{}).ideal?' y programados':''}: <b style="color:${Math.abs(t-100)<0.05?'var(--ok)':'var(--bad)'}">${pct(t)}</b>${Math.abs(t-100)<0.05?'':' · debe quedar en 100%'}`; };
+  if($('gpAjustar')) $('gpAjustar').onclick=()=>{ copia=D.config.ejes.filter(e=>e.id!=='programados').map(e=>({id:e.id,nombre:e.nombre,color:e.color,ideal:e.ideal})); $('gpEjes').style.display=''; $('gpAjustar').style.display='none'; pintarCopia(); prev(); };
+  const idealDe=id=>{ if(copia){ if(id==='_todos') return copia.reduce((a,e)=>a+e.ideal,0); const c=copia.find(e=>e.id===id); if(c) return c.ideal; } const e=ejeById(id); return e?e.ideal:0; };
+  const prev=()=>{ const d=datos(); $('gpErr').textContent=''; if($('gpAjustar')&&!copia) $('gpAjustar').style.display='none';
     if(nuevo&&!$('gpEje').dataset.toc){ const de=detectarEje(d.nombre); if(de&&de!=='programados'){ $('gpEje').value=de; } }
     if(!d.valor||!d.fecha){ $('gpPrev').textContent=''; return; }
     if(d.fecha<=hoyISO()){ $('gpPrev').textContent='La fecha debe ser en el futuro.'; return; }
     const c=cuotaProg(d.valor,d.ap,d.fecha), n=Math.max(1,mesesEntre(mesDe(hoyISO()),mesDe(d.fecha)));
-    const e=ejeById(d.eje), pc=pctDe(nuevo?c:c-(g.cuota||0));
-    $('gpPrev').innerHTML=`Apartarías <b style="color:var(--ink)">${fmt(c)} al mes</b> durante ${n} ${n===1?'mes':'meses'}.${e&&pc?` ${esc(e.nombre)} pasa de ${pct(e.ideal)} a ${pct(r1(e.ideal-pc))} y Gastos programados sube ${pct(pc)}.`:''}`;
-    if(e&&e.ideal-pc< -0.001) $('gpErr').textContent=`${e.nombre} no alcanza: escoge otro eje.`; };
+    const e=ejeById(d.eje), pc=pctDe(nuevo?c:c-(g.cuota||0)), id0=idealDe(d.eje);
+    $('gpPrev').innerHTML=`Apartarías <b style="color:var(--ink)">${fmt(c)} al mes</b> durante ${n} ${n===1?'mes':'meses'}.${e&&pc?(d.eje==='_todos'?` Cada eje pone un poquito, en proporción, y Gastos programados sube ${pct(pc)}.`:` ${esc(e.nombre)} pasa de ${pct(id0)} a ${pct(r1(id0-pc))} y Gastos programados sube ${pct(pc)}.`):''}`;
+    if(e&&id0-pc< -0.001){ $('gpErr').textContent=`${e.nombre} no alcanza para esa cuota. Puedes sacarla de todos los ejes o ajustarlos aquí.`; if($('gpAjustar')&&!copia) $('gpAjustar').style.display=''; } };
   ['gpNom','gpVal','gpFec','gpFrec','gpAp','gpEje'].forEach(id=>{ if($(id)) $(id).addEventListener(id==='gpFrec'||id==='gpEje'||id==='gpFec'?'change':'input',prev); });
   if($('gpEje')) $('gpEje').addEventListener('change',()=>{ $('gpEje').dataset.toc='1'; });
   prev();
@@ -809,6 +829,9 @@ function modalProgramado(g){
     if(d.fecha<=hoyISO()){ $('gpErr').textContent='La fecha debe ser en el futuro.'; return; }
     const c=cuotaProg(d.valor,d.ap,d.fecha);
     if(nuevo){
+      if(copia){ if(Math.abs(sumaCopia()-100)>0.05){ $('gpErr').textContent='Tus ejes deben sumar 100% antes de programar.'; return; }
+        const ant=JSON.stringify(D.config.ejes.map(e=>e.ideal)); copia.forEach(x=>{ const e=D.config.ejes.find(y=>y.id===x.id); if(e) e.ideal=r1(x.ideal); });
+        if(JSON.stringify(D.config.ejes.map(e=>e.ideal))!==ant) pactar('Ajusté mis ejes al programar un gasto: '+copia.map(x=>`${x.nombre} ${pct(x.ideal)}`).join(', ')+'.'); }
       ejeProg(); if(!moverPct(d.eje,'programados',pctDe(c))){ $('gpErr').textContent=`${(ejeById(d.eje)||{}).nombre} no alcanza: escoge otro eje.`; return; }
       D.programados=D.programados||[]; D.programados.push({id:uid(),nombre:d.nombre,valor:d.valor,fecha:d.fecha,frec:d.frec,apartado:d.ap,inicial:d.ap,cuota:c,ejeOrigen:d.eje,activo:true,creado:hoyISO(),saltos:[]});
       pactar(`Programé “${d.nombre}” (${fmt(d.valor)}, vence el ${fCorta2(d.fecha)}/${d.fecha.slice(0,4)}): aparto ${fmt(c)} al mes, que salen de ${(ejeById(d.eje)||{}).nombre}.`);
@@ -1103,7 +1126,7 @@ function avisos(m){
     const listo=()=>{ a.visto=true; guardar(); render(); };
     const ac=[['Está bien',listo]];
     if(ah&&e&&ah.id!==e.id) ac.unshift([`Mandarlos a ${ah.nombre}`,()=>{ if(moverPct(e.id,ah.id,a.pc)){ pactar(`Mandé los ${fmt(g.cuota)} que apartaba para “${g.nombre}” a ${ah.nombre}.`); toast(`Listo: van a ${ah.nombre}`); } listo(); }]);
-    out.push({c:'ok',t:`Ya terminaste de pagar <b>${esc(g.nombre)}</b>. Los ${fmt(g.cuota)} que apartabas cada mes volvieron a ${esc(e?e.nombre:'su eje')} (de ${pct(a.antes)} a ${pct(a.despues)}).`,ac});
+    out.push({c:'ok',t:`Ya terminaste de pagar <b>${esc(g.nombre)}</b>. Los ${fmt(g.cuota)} que apartabas cada mes volvieron a ${esc(e?e.nombre:'su eje')}${e&&e.id!=='_todos'?` (de ${pct(a.antes)} a ${pct(a.despues)})`:''}.`,ac});
   }
   if(m===mesDe(hoyISO())) for(const g of (D.programados||[]).filter(x=>x.activo)){
     const d=Math.round((new Date(g.fecha+'T12:00:00')-new Date(hoyISO()+'T12:00:00'))/86400000);
