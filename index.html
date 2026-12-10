@@ -48,6 +48,10 @@ main{padding:12px 14px 110px;max-width:640px;margin:0 auto}
 .aviso .acciones{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 label{display:block;font-size:13px;color:var(--muted);margin:10px 0 4px}
 input,select,textarea{width:100%;font-size:16px;padding:10px 11px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font-family:inherit}
+input,select,textarea{box-sizing:border-box;max-width:100%;min-width:0}
+input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-height:44px;text-align:left}
+input[type=date]::-webkit-date-and-time-value{text-align:left}
+.fila>*{min-width:0}
 textarea{min-height:70px;resize:vertical}
 .fila{display:flex;gap:8px;align-items:center}
 .fila>*{flex:1}
