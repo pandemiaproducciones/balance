@@ -102,7 +102,6 @@ nav button.act{color:var(--accent);font-weight:600}
 .escenario{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-top:8px}
 .escenario.elegido{border:2px solid var(--accent);background:var(--accent-soft)}
 .ejeconf{border:1px solid var(--line);border-radius:12px;padding:10px;margin-top:10px}
-.pacto{font-size:14px;padding:8px 0;border-bottom:1px solid var(--line)}
 .pacto:last-child{border-bottom:none}
 .chat{max-height:360px;overflow-y:auto;display:flex;flex-direction:column;gap:8px}
 .burb{padding:9px 12px;border-radius:14px;max-width:88%;font-size:15px}
@@ -140,7 +139,8 @@ nav button.act{color:var(--accent);font-weight:600}
       <div class="stat"><div class="l">Disponible</div><div class="v" id="sDis"></div></div>
       <div class="stat"><div class="l">Colchón de imprevistos</div><div class="v" id="sCol"></div></div>
     </div>
-    <button class="btn full" id="btnCuadre" style="margin:-4px 0 12px">Cuadrar con el banco</button>
+    <p class="small" id="guardadoInfo" style="margin:-4px 0 8px;text-align:center"></p>
+    <button class="btn full" id="btnCuadre" style="margin:0 0 12px">Cuadrar con el banco</button>
     <div class="card">
       <h2>Tu figura del mes</h2>
       <div class="leyenda">
@@ -485,13 +485,13 @@ function modalRecuperar(r){
     <label for="rc0">Código de recuperación</label><input id="rc0" autocomplete="off" autocapitalize="characters">
     <label for="rc1">Contraseña nueva</label><input id="rc1" type="password" autocomplete="new-password">
     <label for="rc2">Repítela</label><input id="rc2" type="password" autocomplete="new-password">
-    <p class="small" id="rcErr" style="color:var(--bad)"></p>
-    <button class="btn pri full" id="rcOk">Recuperar</button>`);
-  $('rcOk').onclick=async()=>{
+    <p class="small" id="recErr" style="color:var(--bad)"></p>
+    <button class="btn pri full" id="recOk">Recuperar</button>`);
+  $('recOk').onclick=async()=>{
     const a=$('rc1').value, b=$('rc2').value;
-    if(a.length<6){ $('rcErr').textContent='La contraseña debe tener al menos 6 caracteres.'; return; }
-    if(a!==b){ $('rcErr').textContent='Las dos contraseñas no coinciden.'; return; }
-    let crudo; try{ crudo=await desenvolver(r.llaves.r,normCodigo($('rc0').value)); }catch(e){ $('rcErr').textContent='Ese código no es correcto.'; return; }
+    if(a.length<6){ $('recErr').textContent='La contraseña debe tener al menos 6 caracteres.'; return; }
+    if(a!==b){ $('recErr').textContent='Las dos contraseñas no coinciden.'; return; }
+    let crudo; try{ crudo=await desenvolver(r.llaves.r,normCodigo($('rc0').value)); }catch(e){ $('recErr').textContent='Ese código no es correcto.'; return; }
     llavesPend={p:await envolver(crudo,a), r:r.llaves.r};
     await usarLlave(crudo); cerrarModal(); toast('Acceso recuperado. Tu contraseña cambió.');
     pendiente=false; await bajar(); await subir();
@@ -619,6 +619,21 @@ function disponibleMes(m){ return ingresosMes(m) - gastoTotal(m) + ahorroUsado(m
 function ajusteEje(m,eje){ return D.ajustes.filter(a=>a.mes===m&&a.eje===eje).reduce((s,a)=>s+a.delta,0); }
 function presupuesto(m,eje){ if(eje==='programados'&&m===mesDe(hoyISO())){ const gs=(D.programados||[]).filter(g=>g.activo&&g.cuota); if(gs.length) return gs.reduce((a,g)=>a+g.cuota,0)+ajusteEje(m,eje); } const e=ejeById(eje); return (e?e.ideal:0)/100*baseMes(m) + ajusteEje(m,eje); }
 function colchonMes(m){ return D.config.colchonPct/100*baseMes(m); }
+function ejeAhorroId(){ const e=D.config.ejes.find(x=>x.id==='ahorro')||D.config.ejes.find(x=>/ahorro/i.test(x.nombre))||(D.config.ejesApagados||[]).find(x=>x.id==='ahorro'); return e?e.id:'ahorro'; }
+function ahorroAcumulado(){ const id=ejeAhorroId(); return Math.round(D.movs.filter(x=>x.tipo==='gasto'&&x.eje===id).reduce((s,x)=>s+x.monto,0) - D.movs.reduce((s,x)=>s+(x.tipo==='gasto'?(x.conAhorro||0):0),0) + (D.ajusteAhorro||0)); }
+function programadoAcumulado(){ return (D.programados||[]).filter(g=>g.activo).reduce((s,g)=>s+(g.apartado||0),0); }
+function pasarSobranteColchon(){
+  const hoy=hoyISO(), P=mesDe(hoy), pv=sumarMes(P,-1); D.colchonPasado=D.colchonPasado||{};
+  if(!D.colchonDesde){ D.colchonDesde=P; guardar(); }
+  if(pv<D.colchonDesde||D.colchonPasado[pv]||!D.config.ingresoMensual||!D.config.colchonPct) return;
+  if(!D.movs.some(x=>mesDe(x.fecha)===pv)){ D.colchonPasado[pv]={monto:0}; return; }
+  const sob=Math.max(0,Math.round(colchonRestante(pv)));
+  const ini=inicioMesActual(hoy), d=new Date(ini+'T12:00:00'); d.setDate(d.getDate()-1); const fecha=d.toISOString().slice(0,10);
+  if(sob>0) D.movs.push({id:uid(),fecha:mesDe(fecha)===pv?fecha:pv+'-28',tipo:'gasto',monto:sob,eje:ejeAhorroId(),nota:'Sobrante del colchón de '+nombreMes(pv),imprevisto:false,auto:'colchon:'+pv});
+  D.colchonPasado[pv]={monto:sob,visto:!sob};
+  if(sob) pactar(`Me sobraron ${fmt(sob)} del colchón de ${nombreMes(pv)} y pasaron a mi ahorro.`);
+  guardar();
+}
 function colchonRestante(m){ return colchonMes(m) + ajusteEje(m,'_colchon'); }
 
 /* ---------- interpretar texto dictado ---------- */
@@ -881,9 +896,17 @@ function modalCuadre(m){
     <label for="cqIni">¿Cuánto tenías en la cuenta al empezar el mes${tipoIng()==='variable'?'':', antes de que llegara el sueldo'}?</label><input id="cqIni" inputmode="numeric" value="${ya?ya.inicio.toLocaleString('es-CO'):prev?prev.real.toLocaleString('es-CO'):''}" placeholder="$ 0">
     <label for="cqReal">¿Cuánto tienes hoy en la cuenta, sin contar bolsillos?</label><input id="cqReal" inputmode="numeric" placeholder="$ 0">
     <p class="small" style="margin-top:4px">Si sacaste efectivo, cuéntalo como gastado.</p>
-    <div id="cqRes"></div><p class="small" id="cqErr" style="color:var(--bad)"></p>
+    <div id="cqRes"></div>
+    <label for="cqGua">¿Cuánto tienes guardado en bolsillos u otros ahorros? (opcional)</label><input id="cqGua" inputmode="numeric" placeholder="$ 0">
+    <div id="cqGuaRes"></div><p class="small" id="cqErr" style="color:var(--bad)"></p>
     <button class="btn pri full" id="cqOk">Cuadrar</button><button class="btn full" id="cqNo">Cancelar</button>`);
-  ['cqIni','cqReal'].forEach(id=>$(id).addEventListener('input',()=>{ const n=numDe($(id).value); $(id).value=n?n.toLocaleString('es-CO'):''; calc(); }));
+  ['cqIni','cqReal','cqGua'].forEach(id=>$(id).addEventListener('input',()=>{ const n=numDe($(id).value); $(id).value=n?n.toLocaleString('es-CO'):''; calc(); calcGua(); }));
+  const debe=()=>ahorroAcumulado()+programadoAcumulado();
+  const calcGua=()=>{ if(!$('cqGua').value){ $('cqGuaRes').innerHTML=''; return; } const g=numDe($('cqGua').value), dg=g-debe(), pg=programadoAcumulado();
+    const det=`Deberías tener ${fmt(debe())} (ahorro ${fmt(ahorroAcumulado())}${pg?` + programados ${fmt(pg)}`:''}) y tienes ${fmt(g)}.`;
+    $('cqGuaRes').innerHTML=Math.abs(dg)<1000?`<div class="aviso ok" style="margin-top:8px">${det} <b>¡Cuadra!</b></div>`:`<div class="aviso ${dg<0?'warn':'ok'}" style="margin-top:8px">${det} ${dg<0?`Faltan <b>${fmt(-dg)}</b>: salió plata de lo guardado sin anotarlo.`:`Tienes <b>${fmt(dg)}</b> de más.`}
+      <label class="check"><input type="radio" name="cqGM" value="ajustar" checked> <span>Ajustar mi ahorro a lo que de verdad tengo</span></label>
+      <label class="check"><input type="radio" name="cqGM" value="nada"> <span>Lo reviso yo</span></label></div>`; };
   const ejes=D.config.ejes.filter(e=>e.id!=='programados');
   let dif=0;
   const calc=()=>{ const ini=numDe($('cqIni').value), real=numDe($('cqReal').value); if(!$('cqReal').value){ $('cqRes').innerHTML=''; return; }
@@ -914,6 +937,9 @@ function modalCuadre(m){
       } else if(modo==='ingreso'){ D.movs.push({id:uid(),fecha,tipo:'ingreso',monto:-dif,eje:null,nota:'Ingreso sin anotar (cuadre)',imprevisto:false,cuadre:true,destino:'disponible'}); msg=`Anoté ${fmt(-dif)} como ingreso sin anotar.`; }
       else msg='Listo: revisa Movimientos para encontrar la diferencia.';
     }
+    if($('cqGua').value){ const g=numDe($('cqGua').value), dg=g-debe(), gm=(document.querySelector('input[name=cqGM]:checked')||{}).value;
+      if(Math.abs(dg)>=1000&&gm==='ajustar'){ D.ajusteAhorro=(D.ajusteAhorro||0)+dg; msg+=` Ajusté tu ahorro ${dg<0?'a la baja':'al alza'} en ${fmt(Math.abs(dg))}.`; }
+      else if(Math.abs(dg)<1000) msg+=' Lo guardado también cuadra.'; }
     D.cuadres[m]={inicio:ini,real,dif:Math.round(dif),fecha:hoy};
     pactar(`Cuadré ${nombreMes(m)} con el banco. ${msg}`);
     guardar(); cerrarModal(); render(); toast(msg);
@@ -1197,6 +1223,8 @@ function avisos(m){
     if(sinAp&&g.cuota){ const quedan=Math.max(0,mesesEntre(m,mesDe(g.fecha))-1), falta=g.valor-g.apartado-g.cuota*quedan;
       if(falta>0) out.push({c:'warn',t:`Este mes no apartaste para <b>${esc(g.nombre)}</b>. Con la cuota de ${fmt(g.cuota)} te faltarían ${fmt(falta)} cuando venza.`,ac:[[`Subir la cuota a ${fmt(Math.ceil((g.valor-g.apartado)/Math.max(1,quedan)/100)*100)}`,()=>{ subirCuotaProg(g); }],['Lo cubro al final',()=>{ g.saltos=g.saltos.filter(x=>x!==m); g.aceptaFalta=true; guardar(); render(); }]]}); }
   }
+  if(m===mesDe(hoyISO())){ const pv=sumarMes(m,-1), cp=(D.colchonPasado||{})[pv];
+    if(cp&&cp.monto&&!cp.visto) out.push({c:'ok',t:`Te sobraron <b>${fmt(cp.monto)}</b> del colchón de ${nombreMes(pv)}: pasaron a tu ahorro. Ahora llevas ${fmt(ahorroAcumulado())} ahorrados.`,ac:[['Entendido',()=>{ cp.visto=true; guardar(); render(); }]]}); }
   if(!D.config.ingresoMensual) out.push({c:'ok',t:'Bienvenido a <b>Balance</b>. Para empezar, escribe tu ingreso neto mensual y revisa el % ideal de cada eje.',ac:[['Ir a Ajustes','ajustes']]});
   const ant=sumarMes(m,-1), ant2=sumarMes(m,-2);
   for(const e of D.config.ejes){
@@ -1617,7 +1645,6 @@ function renderMetas(){
   box.querySelectorAll('[data-borrarmeta]').forEach(b=>b.onclick=()=>{
     if(confirm('¿Eliminar esta meta?')){ D.metas=D.metas.filter(x=>x.id!==b.dataset.borrarmeta); guardar(); render(); }
   });
-  const pl=$('pactosLista'); if(pl) pl.innerHTML=D.pactos.length?[...D.pactos].reverse().slice(0,40).map(p=>`<div class="pacto"><span class="small">${p.fecha}</span><br>${esc(p.texto)}</div>`).join(''):'<p class="small" style="margin:0">Aquí quedarán tus decisiones, para recordarte lo que pactaste.</p>';
 }
 
 /* ---------- render principal ---------- */
@@ -1731,6 +1758,7 @@ function render(){
   D.pendientes=D.pendientes||[];D.config.comercios=D.config.comercios||{};D.config.ignorar=D.config.ignorar||[];D.ciclos=D.ciclos||[];D.recurrentes=D.recurrentes||[];D.prestamos=D.prestamos||[];
   actualizarRecurrentes();
   actualizarProgramados();
+  pasarSobranteColchon();
   actualizarMetas();
   $('mesTxt').textContent=nombreMes(mesVista);
   const m=mesVista, ing=ingresosMes(m), gas=gastoTotal(m);
@@ -1763,6 +1791,7 @@ function render(){
   if(prev&&ejeById(prev)) fe.value=prev;
 
   renderMovs();
+  { const a=ahorroAcumulado(), pg=programadoAcumulado(); $('guardadoInfo').innerHTML=(a||pg)?`Deberías tener guardado <b style="color:var(--ink)">${fmt(a+pg)}</b>: ahorro ${fmt(a)}${pg?` · programados ${fmt(pg)}`:''}`:''; }
 
   renderRecurrentes();
   renderPrestamos();
