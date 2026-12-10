@@ -140,6 +140,7 @@ nav button.act{color:var(--accent);font-weight:600}
       <div class="stat"><div class="l">Disponible</div><div class="v" id="sDis"></div></div>
       <div class="stat"><div class="l">Colchón de imprevistos</div><div class="v" id="sCol"></div></div>
     </div>
+    <button class="btn full" id="btnCuadre" style="margin:-4px 0 12px">Cuadrar con el banco</button>
     <div class="card">
       <h2>Tu figura del mes</h2>
       <div class="leyenda">
@@ -870,6 +871,57 @@ function renderProgramados(){
 }
 $('btnAddProg').onclick=()=>modalProgramado(null);
 
+/* ---------- cuadrar con el banco ---------- */
+function modalCuadre(m){
+  D.cuadres=D.cuadres||{};
+  const prev=D.cuadres[sumarMes(m,-1)], ya=D.cuadres[m];
+  const disp=disponibleMes(m);
+  abrirModal(`<h3>Cuadrar ${nombreMes(m)} con el banco</h3>
+    <p class="small">Comparo lo que tienes en la cuenta con lo que anotaste. Si falta plata, es porque hubo gastos sin anotar.${tipoIng()==='variable'?'':' Hazlo antes de que llegue el sueldo.'}</p>
+    <label for="cqIni">¿Cuánto tenías en la cuenta al empezar el mes${tipoIng()==='variable'?'':', antes de que llegara el sueldo'}?</label><input id="cqIni" inputmode="numeric" value="${ya?ya.inicio.toLocaleString('es-CO'):prev?prev.real.toLocaleString('es-CO'):''}" placeholder="$ 0">
+    <label for="cqReal">¿Cuánto tienes hoy en la cuenta, sin contar bolsillos?</label><input id="cqReal" inputmode="numeric" placeholder="$ 0">
+    <p class="small" style="margin-top:4px">Si sacaste efectivo, cuéntalo como gastado.</p>
+    <div id="cqRes"></div><p class="small" id="cqErr" style="color:var(--bad)"></p>
+    <button class="btn pri full" id="cqOk">Cuadrar</button><button class="btn full" id="cqNo">Cancelar</button>`);
+  ['cqIni','cqReal'].forEach(id=>$(id).addEventListener('input',()=>{ const n=numDe($(id).value); $(id).value=n?n.toLocaleString('es-CO'):''; calc(); }));
+  const ejes=D.config.ejes.filter(e=>e.id!=='programados');
+  let dif=0;
+  const calc=()=>{ const ini=numDe($('cqIni').value), real=numDe($('cqReal').value); if(!$('cqReal').value){ $('cqRes').innerHTML=''; return; }
+    const esperado=ini+disp; dif=esperado-real;
+    if(Math.abs(dif)<1000){ $('cqRes').innerHTML=`<div class="aviso ok" style="margin-top:10px">Según lo anotado deberías tener ${fmt(esperado)}, y tienes ${fmt(real)}. <b>¡Cuadra!</b></div>`; return; }
+    if(dif>0) $('cqRes').innerHTML=`<div class="aviso warn" style="margin-top:10px">Según lo anotado deberías tener ${fmt(esperado)}, pero tienes ${fmt(real)}. Faltan <b>${fmt(dif)}</b>: gastos que no anotaste. ¿Dónde los ponemos?
+      <label class="check"><input type="radio" name="cqModo" value="sobra" checked> <span>Repartirlos en los ejes donde quedó plata sin usar, menos Ahorro (recomendado)</span></label>
+      <label class="check"><input type="radio" name="cqModo" value="uno"> <span>Todo en un eje:</span></label>
+      <select id="cqEje" style="margin-top:6px">${ejes.map(e=>`<option value="${e.id}">${esc(e.nombre)}</option>`).join('')}</select></div>`;
+    else $('cqRes').innerHTML=`<div class="aviso ok" style="margin-top:10px">Según lo anotado deberías tener ${fmt(esperado)}, y tienes ${fmt(real)}: <b>${fmt(-dif)} de más</b>. ¿Te entró plata que no anotaste, o anotaste algún gasto dos veces?
+      <label class="check"><input type="radio" name="cqModo" value="ingreso" checked> <span>Anotarlo como ingreso sin anotar</span></label>
+      <label class="check"><input type="radio" name="cqModo" value="nada"> <span>Lo reviso yo en Movimientos</span></label></div>`; };
+  $('cqNo').onclick=cerrarModal;
+  $('cqOk').onclick=()=>{
+    const ini=numDe($('cqIni').value), real=numDe($('cqReal').value);
+    if(!$('cqReal').value){ $('cqErr').textContent='Escribe cuánto tienes hoy en la cuenta.'; return; }
+    calc(); const hoy=hoyISO(), fecha=mesDe(hoy)===m?hoy:(D.movs.filter(x=>mesDe(x.fecha)===m).map(x=>x.fecha).sort().pop()||hoy);
+    const modo=(document.querySelector('input[name=cqModo]:checked')||{}).value;
+    let msg='¡Tu mes cuadra con el banco!';
+    if(Math.abs(dif)>=1000){
+      if(dif>0){
+        let partes=[];
+        if(modo==='uno') partes=[[$('cqEje').value,dif]];
+        else { const libres=ejes.filter(e=>e.id!=='ahorro'&&!/ahorro/i.test(e.nombre)).map(e=>[e.id,Math.max(0,presupuesto(m,e.id)-gastoEje(m,e.id))]).filter(x=>x[1]>0), tot=libres.reduce((a,x)=>a+x[1],0);
+          if(!tot) partes=[[ejes[0].id,dif]]; else { let us=0; libres.forEach((x,i)=>{ const v=i===libres.length-1?dif-us:Math.round(dif*x[1]/tot); us+=v; if(v>0) partes.push([x[0],v]); }); } }
+        partes.forEach(([eje,v])=>D.movs.push({id:uid(),fecha,tipo:'gasto',monto:v,eje,nota:'Gastos sin anotar (cuadre)',imprevisto:false,cuadre:true}));
+        msg=`Anoté ${fmt(dif)} de gastos sin anotar: `+partes.map(([e,v])=>`${(ejeById(e)||{}).nombre} ${fmt(v)}`).join(', ')+'.';
+      } else if(modo==='ingreso'){ D.movs.push({id:uid(),fecha,tipo:'ingreso',monto:-dif,eje:null,nota:'Ingreso sin anotar (cuadre)',imprevisto:false,cuadre:true,destino:'disponible'}); msg=`Anoté ${fmt(-dif)} como ingreso sin anotar.`; }
+      else msg='Listo: revisa Movimientos para encontrar la diferencia.';
+    }
+    D.cuadres[m]={inicio:ini,real,dif:Math.round(dif),fecha:hoy};
+    pactar(`Cuadré ${nombreMes(m)} con el banco. ${msg}`);
+    guardar(); cerrarModal(); render(); toast(msg);
+  };
+  calc();
+}
+$('btnCuadre').onclick=()=>modalCuadre(mesVista);
+
 /* ---------- registrar ---------- */
 function preguntarDestino(mov){
   const ah=D.config.ejes.find(e=>e.id==='ahorro')||D.config.ejes.find(e=>/ahorro/i.test(e.nombre));
@@ -1011,7 +1063,9 @@ function renderSueldo(){
   const box=$('sueldoBox'); if(!box) return;
   const hoy=hoyISO(), dia=Number(hoy.slice(8,10)), ini=inicioCiclo(hoy);
   const reciente=ini && (new Date(hoy)-new Date(ini))<20*86400000;
-  box.innerHTML = (tipoIng()!=='variable' && dia>=20 && !reciente && D.config.ingresoMensual) ? `<div class="aviso ok">¿Ya te llegó el sueldo? Si sí, desde hoy todo cuenta para ${nombreMes(sumarMes(mesCal(hoy),1))}.<div class="acciones"><button class="btn peq" id="sueldoSi">Sí, ya llegó</button></div></div>` : '';
+  const Pm=mesDe(hoy), finMes=tipoIng()==='variable'?dia>=new Date(Number(hoy.slice(0,4)),Number(hoy.slice(5,7)),0).getDate()-3:(dia>=20&&!reciente), sinCuadre=D.config.ingresoMensual&&finMes&&!(D.cuadres||{})[Pm]&&D.movs.some(x=>mesDe(x.fecha)===Pm);
+  box.innerHTML = (sinCuadre?`<div class="aviso ok">Se acaba el mes: es buen momento para <b>cuadrar con el banco</b>${tipoIng()==='variable'?'':', antes de que llegue el sueldo'}. Así lo que no anotaste no se queda por fuera.<div class="acciones"><button class="btn peq" id="cuadreAv">Cuadrar ahora</button></div></div>`:'')+((tipoIng()!=='variable' && dia>=20 && !reciente && D.config.ingresoMensual) ? `<div class="aviso ok">¿Ya te llegó el sueldo? Si sí, desde hoy todo cuenta para ${nombreMes(sumarMes(mesCal(hoy),1))}.<div class="acciones"><button class="btn peq" id="sueldoSi">Sí, ya llegó</button></div></div>` : '');
+  if($('cuadreAv')) $('cuadreAv').onclick=()=>modalCuadre(Pm);
   const b=$('sueldoSi'); if(b) b.onclick=()=>{ iniciarCiclo(hoy); guardar(); render(); toast(`Empieza el mes de ${nombreMes(etiquetaCiclo(hoy))}`); };
   const info=$('ciclosInfo');
   if(info){
