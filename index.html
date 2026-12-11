@@ -620,7 +620,8 @@ function prestamosNetoMes(m){
   }
   return n;
 }
-function disponibleMes(m){ return ingresosMes(m) - gastoTotal(m) + ahorroUsado(m) + deGuardadoMes(m) - prestamosNetoMes(m); }
+function creditoUsado(m){ return D.movs.filter(x=>x.tipo==='gasto'&&mesDe(x.fecha)===m).reduce((s,x)=>s+(x.conCredito||0),0); }
+function disponibleMes(m){ return ingresosMes(m) - gastoTotal(m) + ahorroUsado(m) + deGuardadoMes(m) + creditoUsado(m) - prestamosNetoMes(m); }
 function ajusteEje(m,eje){ return D.ajustes.filter(a=>a.mes===m&&a.eje===eje).reduce((s,a)=>s+a.delta,0); }
 function presupuesto(m,eje){ if(eje==='programados'&&m===mesDe(hoyISO())){ const gs=(D.programados||[]).filter(g=>g.activo&&g.cuota); if(gs.length) return gs.reduce((a,g)=>a+g.cuota,0)+ajusteEje(m,eje); } const e=ejeById(eje); return (e?e.ideal:0)/100*baseMes(m) + ajusteEje(m,eje); }
 function colchonMes(m){ return D.config.colchonPct/100*baseMes(m); }
@@ -686,6 +687,20 @@ function pasarSobranteExtras(){
   if(sob>0){ const ini=inicioMesActual(hoy), d=new Date(ini+'T12:00:00'); d.setDate(d.getDate()-1); const f=d.toISOString().slice(0,10);
     D.movs.push({id:uid(),fecha:mesDe(f)===pv?f:pv+'-28',tipo:'gasto',monto:sob,eje:ejeAhorroId(),nota:'Sobrante del ingreso extra de '+nombreMes(pv),imprevisto:false,auto:'extra:'+pv});
     pactar(`Me sobraron ${fmt(sob)} del ingreso extra de ${nombreMes(pv)} y pasaron a mi ahorro.`); }
+  guardar();
+}
+function pasarSobranteMes(){
+  const hoy=hoyISO(), P=mesDe(hoy), pv=sumarMes(P,-1); D.sobraPasado=D.sobraPasado||{};
+  if(D.sobraPasado[pv]||!D.config.ingresoMensual) return;
+  if(!D.movs.some(x=>mesDe(x.fecha)===pv)){ D.sobraPasado[pv]={monto:0,visto:true}; return; }
+  if(tipoIng()!=='variable'){ const ini=inicioCiclo(hoy), dias=ini?(new Date(hoy)-new Date(ini))/86400000:99;
+    if(dias<=10&&(!(D.config.revSueldo||{})[pv]||(D.pendGuardar||[]).some(p=>p.mes<=pv))) return; }
+  const sob=Math.round(disponibleMes(pv));
+  if(sob>0){ const ini=inicioMesActual(hoy), d=new Date(ini+'T12:00:00'); d.setDate(d.getDate()-1); const f=d.toISOString().slice(0,10);
+    const mv={id:uid(),fecha:mesDe(f)===pv?f:fechaEnMes(pv),tipo:'gasto',monto:sob,eje:ejeAhorroId(),nota:'Sobrante de '+nombreMes(pv),imprevisto:false,auto:'sobra:'+pv};
+    D.movs.push(mv); D.sobraPasado[pv]={monto:sob,visto:false,mov:mv.id};
+    pactar(`Me sobraron ${fmt(sob)} de ${nombreMes(pv)} y pasaron a mi ahorro.`); }
+  else D.sobraPasado[pv]={monto:0,visto:true};
   guardar();
 }
 /* fugas de dinero: cada 2 meses, solo informa */
@@ -1048,7 +1063,7 @@ function resolverDinero(o){
       <p class="small" id="rdErr" style="color:var(--bad)"></p>
       <button class="btn full" id="rdLuego">Lo reviso después</button>`);
     ['rdGuaV','rdV'].forEach(id=>{ if($(id)) $(id).oninput=()=>{ const n=numDe($(id).value); $(id).value=n?n.toLocaleString('es-CO'):''; }; });
-    const paso=v=>{ falta=Math.max(0,falta-v); if(o.onCambio) o.onCambio(falta); guardar(); pintar(); };
+    const paso=v=>{ falta=Math.max(0,falta-v); if(o.onPaso) o.onPaso(v); if(o.onCambio) o.onCambio(falta); guardar(); pintar(); };
     if($('rdGua')) $('rdGua').onclick=()=>{ $('rdGuaBox').style.display='block'; $('rdMeBox').style.display='none'; };
     if($('rdGuaOk')) $('rdGuaOk').onclick=()=>{ const v=Math.min(falta,numDe($('rdGuaV').value)); if(!v){ $('rdErr').textContent='Escribe cuánto guardaste.'; return; } o.guardable(v); paso(v); };
     $('rdMe').onclick=()=>{ $('rdMeBox').style.display='block'; if($('rdGuaBox')) $('rdGuaBox').style.display='none'; $('rdN').focus(); };
@@ -1145,31 +1160,44 @@ function revisarRojo(mov){
   const m=mesDe(mov.fecha), disp=disponibleMes(m);
   if(disp>=0||!D.config.ingresoMensual) return;
   if($('modalFondo').classList.contains('act')){ rojoEnCola=mov; return; }
-  const falta=-disp, cubrible=Math.min(falta, mov.monto-(mov.conAhorro||0));
+  const falta=Math.round(-disp), cubrible=Math.min(falta, mov.monto-(mov.conAhorro||0)-(mov.conCredito||0)), v0=cubrible.toLocaleString('es-CO');
   abrirModal(`<h3>Quedas en ${fmt(disp)}</h3>
-    <p class="small">Con “${esc(mov.nota||'este gasto')}” lo gastado en ${nombreMes(m)} supera lo que entró. Antes de sugerir recortes: ¿de dónde salió el dinero?</p>
+    <p class="small">Con “${esc(mov.nota||'este gasto')}” lo gastado en ${nombreMes(m)} supera lo que entró. Ese dinero salió de algún lado: ¿de dónde?</p>
+    <button class="opcion" id="rjAho">Del ahorro<small>${fmt(cubrible)} salen de lo que tenías guardado o en efectivo</small></button>
+    <button class="opcion" id="rjPre">Me prestó una persona<small>Queda en Préstamos como dinero que debes</small></button>
+    <div id="rjPreBox" style="display:none;margin-bottom:8px"><div class="fila"><input id="rjPreN" placeholder="¿Quién te prestó?" aria-label="Quién te prestó"><input id="rjPreV" inputmode="numeric" value="${v0}" aria-label="Valor del préstamo"></div><button class="btn pri full" id="rjPreOk">Anotar préstamo</button></div>
+    <button class="opcion" id="rjTc">Tarjeta de crédito o crédito del banco<small>Queda como deuda en Metas, para que la veas y la pagues</small></button>
+    <div id="rjTcBox" style="display:none;margin-bottom:8px"><input id="rjTcN" placeholder="¿Cuál? Ej. Tarjeta Davivienda" aria-label="Nombre de la tarjeta o crédito"><div class="fila" style="margin-top:6px"><input id="rjTcV" inputmode="numeric" value="${v0}" aria-label="Valor"><input id="rjTcT" inputmode="decimal" placeholder="Tasa E.A. %" aria-label="Tasa efectiva anual"></div><button class="btn pri full" id="rjTcOk">Anotar deuda</button></div>
     <button class="opcion" id="rjIng">Un ingreso que no anoté<small>Lo agregas como ingreso del mes</small></button>
     <div id="rjIngBox" style="display:none;margin-top:8px"><div class="fila"><input id="rjIngV" inputmode="numeric" value="${falta.toLocaleString('es-CO')}" aria-label="Valor del ingreso"><input id="rjIngN" placeholder="¿De qué fue?" aria-label="Nota del ingreso"></div>
       <button class="btn pri full" id="rjIngOk">Anotar ingreso</button></div>
-    <button class="opcion" id="rjAho">Ahorro o efectivo guardado<small>${fmt(cubrible)} de este gasto se pagaron con dinero que ya tenías</small></button>
-    <button class="opcion" id="rjMe">Sí me pasé<small>Veamos cómo reacomodarlo</small></button>`);
-  $('rjIng').onclick=()=>{ $('rjIngBox').style.display='block'; $('rjIngV').focus(); };
-  $('rjIngV').oninput=()=>{ const n=numDe($('rjIngV').value); $('rjIngV').value=n?n.toLocaleString('es-CO'):''; };
-  $('rjIngOk').onclick=()=>{ const v=numDe($('rjIngV').value); if(!v){ toast('Escribe el valor'); return; }
+    <p class="small" id="rjErr" style="color:var(--bad)"></p>`);
+  const cajas=['rjPreBox','rjTcBox','rjIngBox'], mostrar=id=>cajas.forEach(c=>$(c).style.display=c===id?'block':'none');
+  ['rjPreV','rjTcV','rjIngV'].forEach(id=>$(id).oninput=()=>{ const n=numDe($(id).value); $(id).value=n?n.toLocaleString('es-CO'):''; });
+  $('rjIng').onclick=()=>{ mostrar('rjIngBox'); $('rjIngV').focus(); };
+  $('rjPre').onclick=()=>{ mostrar('rjPreBox'); $('rjPreN').focus(); };
+  $('rjTc').onclick=()=>{ mostrar('rjTcBox'); $('rjTcN').focus(); };
+  $('rjIngOk').onclick=()=>{ const v=numDe($('rjIngV').value); if(!v){ $('rjErr').textContent='Escribe el valor.'; return; }
     D.movs.push({id:uid(),fecha:mov.fecha,tipo:'ingreso',monto:v,eje:null,nota:$('rjIngN').value.trim()||'Ingreso no anotado',imprevisto:false});
     guardar(); cerrarModal(); render(); toast(`Ingreso de ${fmt(v)} anotado`); };
-  $('rjAho').onclick=()=>{ mov.conAhorro=(mov.conAhorro||0)+cubrible; pactar(`Pagué ${fmt(cubrible)} de “${mov.nota||'un gasto'}” con ahorro o efectivo guardado.`); guardar(); cerrarModal(); render(); toast(`Listo: ${fmt(cubrible)} salieron de tus ahorros`); };
-  $('rjMe').onclick=()=>{
-    const e=ejeById(mov.eje), sig=sumarMes(m,1);
-    const metas=D.metas.filter(x=>x.elegida&&x.saldo>0);
-    abrirModal(`<h3>Te pasaste por ${fmt(falta)}</h3><p class="small">Sin regaños: escoge cómo lo reacomodamos.</p>
-      <button class="opcion" id="rjComp">Compensarlo en ${nombreMes(sig)}<small>${e?esc(e.nombre):'Ese eje'} tendrá ${fmt(falta)} menos el próximo mes</small></button>
-      ${metas.length?`<button class="opcion" id="rjMeta">Abonar menos a “${esc(metas[0].nombre)}” el próximo mes<small>La meta se corre un poco</small></button>`:''}
-      <button class="opcion" id="rjDejar">Dejarlo así por ahora<small>Queda registrado y lo vemos al cierre del mes</small></button>`);
-    $('rjComp').onclick=()=>{ if(e) D.ajustes.push({mes:sig,eje:e.id,delta:-falta}); pactar(`Me pasé ${fmt(falta)} en ${nombreMes(m)}: lo compenso en ${nombreMes(sig)}${e?' en '+e.nombre:''}.`); guardar(); cerrarModal(); render(); };
-    if(metas.length) $('rjMeta').onclick=()=>{ pactar(`Me pasé ${fmt(falta)} en ${nombreMes(m)}: abonaré ${fmt(falta)} menos a “${metas[0].nombre}” en ${nombreMes(sig)}.`); guardar(); cerrarModal(); render(); };
-    $('rjDejar').onclick=()=>{ pactar(`Me pasé ${fmt(falta)} en ${nombreMes(m)} y lo dejé sin reacomodar.`); guardar(); cerrarModal(); render(); };
-  };
+  $('rjAho').onclick=()=>{ mov.conAhorro=(mov.conAhorro||0)+cubrible; pactar(`Pagué ${fmt(cubrible)} de “${mov.nota||'un gasto'}” con mi ahorro.`); guardar(); cerrarModal(); render(); toast(`Listo: ${fmt(cubrible)} salieron de tus ahorros`); };
+  $('rjPreOk').onclick=()=>{ const n=$('rjPreN').value.trim(), v=numDe($('rjPreV').value); if(!n||!v){ $('rjErr').textContent='Escribe quién te prestó y cuánto.'; return; }
+    crearPrestamo('yoDebo',n,v,mov.fecha,'','Para cubrir “'+(mov.nota||'un gasto')+'”'); guardar(); render(); compensar(mov,v,`Le debes ${fmt(v)} a ${n.charAt(0).toUpperCase()+n.slice(1)}.`); };
+  $('rjTcOk').onclick=()=>{ const n=$('rjTcN').value.trim()||'Tarjeta de crédito', v=numDe($('rjTcV').value), t=Number(($('rjTcT').value||'').replace(',','.'))||0; if(!v){ $('rjErr').textContent='Escribe el valor.'; return; }
+    mov.conCredito=(mov.conCredito||0)+v;
+    D.metas.push({id:uid(),nombre:n,saldoInicial:v,saldo:v,tasaEA:t,creada:hoyISO(),opciones:[3,6],elegida:null,abonos:[],interesPend:true});
+    pactar(`Pagué ${fmt(v)} de “${mov.nota||'un gasto'}” con ${n}: quedó como deuda.`); guardar(); render();
+    compensar(mov,v,`Quedó una deuda nueva de ${fmt(v)} en Metas${t?'':' (ponle la tasa de interés allá)'}. Escoge ahí cómo pagarla.`,true); };
+}
+function compensar(mov,falta,texto,deuda){
+  const m=mesDe(mov.fecha), e=ejeById(mov.eje), sig=sumarMes(m,1);
+  abrirModal(`<h3>Ese dinero hay que devolverlo</h3><p class="small">${esc(texto)} ¿Cómo lo compensas?</p>
+    <button class="opcion" id="cpSig">Gastar menos en ${nombreMes(sig)}<small>${e?esc(e.nombre):'Ese eje'} tendrá ${fmt(falta)} menos el próximo mes</small></button>
+    ${deuda?`<button class="opcion" id="cpMeta">Ver la deuda en Metas<small>Escoges en cuántos meses la pagas</small></button>`:''}
+    <button class="opcion" id="cpDejar">Dejarlo así por ahora<small>Queda registrado y lo vemos al cierre del mes</small></button>`);
+  $('cpSig').onclick=()=>{ if(e) D.ajustes.push({mes:sig,eje:e.id,delta:-falta}); pactar(`Compenso ${fmt(falta)} en ${nombreMes(sig)}${e?' en '+e.nombre:''}.`); guardar(); cerrarModal(); render(); toast('Listo'); };
+  if($('cpMeta')) $('cpMeta').onclick=()=>{ cerrarModal(); ir('metas'); };
+  $('cpDejar').onclick=()=>{ cerrarModal(); render(); };
 }
 function revisarDespuesDeGasto(mov){
   const m=mesDe(mov.fecha), e=ejeById(mov.eje); if(!e) return '';
@@ -1462,6 +1490,9 @@ function avisos(m){
   if(m===mesDe(hoyISO())&&D.avisoColchon&&!D.avisoColchon.visto) out.push({c:'ok',t:`Unimos el colchón de imprevistos con Ahorro: ahora Ahorro es ${pct(D.avisoColchon.despues)} (antes ${pct(D.avisoColchon.antes)}). Cuando anotes un imprevisto, puedes pagarlo con tu ahorro.`,ac:[['Entendido',()=>{ D.avisoColchon.visto=true; guardar(); render(); }]]});
   if(m===mesDe(hoyISO())){ const pv=sumarMes(m,-1), ep=(D.extraPasado||{})[pv];
     if(ep&&ep.monto&&!ep.visto) out.push({c:'ok',t:`Te sobraron <b>${fmt(ep.monto)}</b> del ingreso extra de ${nombreMes(pv)}: pasaron a tu ahorro. Ahora llevas ${fmt(ahorroAcumulado())} ahorrados.`,ac:[['Entendido',()=>{ ep.visto=true; guardar(); render(); }]]}); }
+  if(m===mesDe(hoyISO())){ const pv=sumarMes(m,-1), sp=(D.sobraPasado||{})[pv], mv=sp&&D.movs.find(x=>x.id===sp.mov);
+    if(sp&&sp.monto&&!sp.visto&&mv) out.push({c:'ok',t:`Te sobraron <b>${fmt(mv.monto)}</b> de ${nombreMes(pv)}: pasaron a tu ahorro. Ahora llevas ${fmt(ahorroAcumulado())} ahorrados.`,ac:[['Entendido',()=>{ sp.visto=true; guardar(); render(); }],['No los tengo',()=>{
+      resolverDinero({monto:mv.monto,mes:pv,fecha:mv.fecha,titulo:`La app pasó ${fmt(mv.monto)} de ${nombreMes(pv)} a tu ahorro, pero no los tienes`,onPaso:v=>{ mv.monto=Math.max(0,mv.monto-v); if(!mv.monto){ D.movs=D.movs.filter(x=>x!==mv); sp.visto=true; } },fin:'Listo: tu ahorro quedó con lo que de verdad tienes'}); }]]}); }
   if(m===mesDe(hoyISO())){ const pv=sumarMes(m,-1), cp=(D.colchonPasado||{})[pv];
     if(cp&&cp.monto&&!cp.visto) out.push({c:'ok',t:`Te sobraron <b>${fmt(cp.monto)}</b> del colchón de ${nombreMes(pv)}: pasaron a tu ahorro. Ahora llevas ${fmt(ahorroAcumulado())} ahorrados.`,ac:[['Entendido',()=>{ cp.visto=true; guardar(); render(); }]]}); }
   if(tipoIng()==='fijo'&&D.config.ingresoMensual&&m===mesDe(hoyISO())&&!(D.config.revExtra||{})[m]){
@@ -2011,6 +2042,7 @@ function render(){
   actualizarGuardados();
   pasarSobranteColchon();
   pasarSobranteExtras();
+  pasarSobranteMes();
   actualizarMetas();
   $('mesTxt').textContent=nombreMes(mesVista);
   const m=mesVista, ing=ingresosMes(m), gas=gastoTotal(m);
