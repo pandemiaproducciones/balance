@@ -669,7 +669,7 @@ function fugas(P){
   const grupos={};
   D.movs.filter(x=>x.tipo==='gasto'&&!x.auto&&!x.cuadre&&x.monto<=50000&&!fuera.includes(x.eje)&&[m1,m2].includes(mesDe(x.fecha))).forEach(x=>{
     const pal=norm(x.nota||'').replace(/[^a-zñ ]/g,' ').split(/\s+/).filter(w=>w.length>2)[0]; if(!pal) return;
-    const k=pal.replace(/(es|s)$/,''); (grupos[k]=grupos[k]||{nombre:(x.nota||'').split(/\s+/)[0],n:0,t:0}); grupos[k].n++; grupos[k].t+=x.monto; });
+    const k=pal.replace(/(es|s)$/,''); if(/^peaj/.test(k)||/peaje/.test(norm(x.nota||''))) return; (grupos[k]=grupos[k]||{nombre:(x.nota||'').split(/\s+/)[0],n:0,t:0}); grupos[k].n++; grupos[k].t+=x.monto; });
   const top=Object.values(grupos).filter(g=>g.n>=6&&g.t>=30000).sort((a,b)=>b.t-a.t).slice(0,3);
   if(!top.length) return null;
   const cap=t=>t.charAt(0).toUpperCase()+t.slice(1).toLowerCase();
