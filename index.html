@@ -150,7 +150,7 @@ nav button.act{color:var(--accent);font-weight:600}
       <div class="leyenda">
         <span><svg width="18" height="4"><line x1="0" y1="2" x2="18" y2="2" stroke="#1f9e7e" stroke-width="2" stroke-dasharray="4 3"/></svg>Ideal pactado</span>
         <span><svg width="18" height="4"><line x1="0" y1="2" x2="18" y2="2" stroke="#e5713a" stroke-width="2"/></svg>Lo real</span>
-        <span>% de tus ingresos</span>
+        <span>% de lo pactado</span>
       </div>
       <div class="chartbox"><canvas id="radar" role="img" aria-label="Figura de ejes: ideal contra real"></canvas></div>
     </div>
@@ -1912,9 +1912,11 @@ function render(){
   $('avisos').querySelectorAll('[data-avfn]').forEach(b=>b.onclick=()=>fnsAv[Number(b.dataset.avfn)]());
 
   const ejes=D.config.ejes;
-  const ideal=ejes.map(e=>e.ideal);
-  const base=baseMes(m); const real=ejes.map(e=>base?Math.round(gastoEje(m,e.id)/base*1000)/10:0);
-  dibujarRadar(ejes.map(e=>e.id==='programados'?'Programados':e.nombre), ideal, real);
+  const guardados=['proyectos',ejeAhorroId(),'programados'];
+  const orden=ejes.filter(e=>!guardados.includes(e.id)).concat(guardados.map(id=>ejes.find(e=>e.id===id)).filter(Boolean));
+  const ideal=orden.map(()=>100);
+  const real=orden.map(e=>{ const p=presupuesto(m,e.id), g=gastoEje(m,e.id); return p>0?Math.round(g/p*1000)/10:(g>0?150:0); });
+  dibujarRadar(orden.map(e=>e.id==='programados'?'Programados':e.nombre), ideal, real);
 
   $('ejesLista').innerHTML=ejes.map(e=>{
     const g=gastoEje(m,e.id), p=presupuesto(m,e.id), r=p>0?g/p:0;
@@ -1947,13 +1949,13 @@ function dibujarRadar(labels, ideal, real){
   if(typeof Chart==='undefined'){ $('radar').parentElement.innerHTML='<p class="small">No se pudo cargar la gráfica (revisa tu conexión).</p>'; return; }
   const oscuro=matchMedia('(prefers-color-scheme: dark)').matches;
   const tinta=oscuro?'#a3a19b':'#6b6a66', rejilla=oscuro?'#33322f':'#e4e2dc';
-  const max=Math.max(10,...ideal,...real);
-  const tope=Math.ceil(max/10)*10;
+  const max=Math.max(150,...real);
+  const tope=Math.min(300,Math.ceil(max/50)*50);
   const datos={labels,datasets:[
-    {label:'Ideal',data:ideal,borderColor:'#1f9e7e',backgroundColor:'rgba(31,158,126,0.08)',borderDash:[6,4],borderWidth:2,pointRadius:3,pointBackgroundColor:'#1f9e7e'},
+    {label:'Ideal',data:ideal,borderColor:'#1f9e7e',backgroundColor:'rgba(31,158,126,0.08)',borderDash:[6,4],borderWidth:2,pointRadius:0},
     {label:'Real',data:real,borderColor:'#e5713a',backgroundColor:'rgba(229,113,58,0.14)',borderWidth:2,pointRadius:4,pointBackgroundColor:'#e5713a'}]};
-  const opts={responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>c.dataset.label+': '+pct(c.raw)}}},
-    scales:{r:{min:0,max:tope,ticks:{stepSize:tope/4,color:tinta,backdropColor:'transparent',callback:v=>Math.round(v)+'%'},grid:{color:rejilla},angleLines:{color:rejilla},pointLabels:{color:tinta,font:{size:12}}}}};
+  const opts={responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>c.datasetIndex?`${pct(c.raw)} de lo pactado`:'Lo pactado: 100%'}}},
+    scales:{r:{min:0,max:tope,ticks:{stepSize:50,color:tinta,backdropColor:'transparent',font:{size:10},callback:v=>v===100?'100%':''},grid:{color:rejilla},angleLines:{color:rejilla},pointLabels:{color:tinta,font:{size:12}}}}};
   if(chart){ chart.data=datos; chart.options=opts; chart.update(); }
   else chart=new Chart($('radar'),{type:'radar',data:datos,options:opts});
 }
