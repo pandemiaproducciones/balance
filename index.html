@@ -1178,25 +1178,60 @@ function renderPendientes(){
   });
 }
 
-/* ---------- modal de imprevisto ---------- */
+/* ---------- modal de imprevisto: un asesor que propone un plan ---------- */
+const listaY=a=>a.length<2?a.join(''):a.slice(0,-1).join(', ')+' y '+a[a.length-1];
+function planImprevisto(mov, exceso){
+  const m=mesDe(mov.fecha), pasos=[]; let falta=exceso;
+  const otros=D.config.ejes.filter(x=>x.id!==mov.eje&&!['deudas','programados'].includes(x.id)&&x.id!==ejeAhorroId())
+    .map(x=>({e:x,libre:Math.max(0,Math.floor((presupuesto(m,x.id)-gastoEje(m,x.id))/2/1000)*1000)})).filter(x=>x.libre>0).sort((a,b)=>b.libre-a.libre);
+  const deOtros=[]; for(const o of otros){ if(falta<=0) break; const t=Math.min(o.libre,falta); deOtros.push({eje:o.e.id,nombre:o.e.nombre,monto:t}); falta-=t; }
+  if(deOtros.length) pasos.push({tipo:'otros',monto:deOtros.reduce((a,x)=>a+x.monto,0),partes:deOtros});
+  const A=Math.max(0,ahorroAcumulado()), usableA=Math.floor(A*0.7/1000)*1000;
+  let deAhorro=0; if(falta>0&&usableA>0){ deAhorro=Math.min(falta,usableA); falta-=deAhorro; pasos.push({tipo:'ahorro',monto:deAhorro,queda:A-deAhorro}); }
+  if(falta>0){ const pb=Math.max(1,presupuesto(m,mov.eje)-extraEje(m,mov.eje)), n=Math.min(6,Math.max(1,Math.ceil(falta/(pb*0.3)))); pasos.push({tipo:'futuro',monto:falta,meses:n,cuota:n===1?falta:Math.ceil(falta/n/100)*100}); }
+  return {m,pasos,A};
+}
+function aplicarPlan(mov,exceso,plan){
+  const m=plan.m, ej=ejeById(mov.eje), partes=[];
+  D.ajustes.push({mes:m,eje:mov.eje,delta:exceso});
+  for(const p of plan.pasos){
+    if(p.tipo==='otros'){ p.partes.forEach(x=>D.ajustes.push({mes:m,eje:x.eje,delta:-x.monto})); partes.push(`${fmt(p.monto)} de lo que sobraba en ${listaY(p.partes.map(x=>x.nombre))}`); }
+    else if(p.tipo==='ahorro'){ mov.conAhorro=(mov.conAhorro||0)+p.monto; partes.push(`${fmt(p.monto)} de mi ahorro`); }
+    else { let resto=p.monto; for(let k=1;k<=p.meses;k++){ const v=k===p.meses?resto:p.cuota; resto-=v; D.ajustes.push({mes:sumarMes(m,k),eje:mov.eje,delta:-v}); } partes.push(`${fmt(p.monto)} repartidos en ${p.meses===1?nombreMes(sumarMes(m,1)):`los próximos ${p.meses} meses`}`); }
+  }
+  pactar(`Imprevisto de ${fmt(exceso)} en ${ej.nombre}: lo cubrí con ${partes.join(', ')}.`);
+}
 function abrirModalImprevisto(mov, exceso){
-  const m=mesDe(mov.fecha), e=ejeById(mov.eje), col=colchonRestante(m);
+  exceso=Math.round(exceso);
+  const m=mesDe(mov.fecha), e=ejeById(mov.eje), col=colchonRestante(m), A=Math.max(0,ahorroAcumulado());
+  const plan=planImprevisto(mov,exceso);
+  const txt=plan.pasos.map((p,i)=>`<li style="margin:6px 0">${p.tipo==='otros'?`<b>${fmt(p.monto)} de lo que te sobra este mes</b> en ${listaY(p.partes.map(x=>`${esc(x.nombre)} (${fmt(x.monto)})`))}. Es plata que todavía no tiene destino.`
+    :p.tipo==='ahorro'?`<b>${fmt(p.monto)} de tu ahorro.</b> Para eso está. Te quedan ${fmt(p.queda)}.`
+    :`<b>${fmt(p.monto)} repartidos en ${p.meses===1?nombreMes(sumarMes(m,1)):`los próximos ${p.meses} meses`}</b>: ${fmt(p.cuota)} menos en ${esc(e.nombre)} ${p.meses===1?'ese mes':'cada mes'}.`}</li>`).join('');
+  const aviso=plan.A>0&&plan.pasos.some(p=>p.tipo==='ahorro')&&plan.pasos.some(p=>p.tipo==='futuro')?`<p class="small" style="margin:4px 0 0">No uso todo tu ahorro: te dejo ${fmt(plan.A-plan.pasos.find(p=>p.tipo==='ahorro').monto)} por si viene otro imprevisto.</p>`:'';
   const otros=D.config.ejes.filter(x=>x.id!==mov.eje&&x.id!=='deudas').map(x=>{
     const libre=presupuesto(m,x.id)-gastoEje(m,x.id);
     return `<option value="${x.id}">${esc(x.nombre)} (le quedan ${fmt(libre)})</option>`;}).join('');
   abrirModal(`
-    <h3>Este gasto no estaba en el plan</h3>
-    <p class="small" style="margin-top:0">${esc(mov.nota||'Imprevisto')} de ${fmt(mov.monto)} deja <b>${esc(e.nombre)}</b> ${fmt(exceso)} por encima de lo pactado en ${nombreMes(m)}. ¿Cómo lo ajustamos?</p>
+    <h3>Tuvimos un imprevisto</h3>
+    <p class="small" style="margin-top:0">${esc(mov.nota||'Imprevisto')} de ${fmt(mov.monto)} deja <b>${esc(e.nombre)}</b> ${fmt(exceso)} por encima de lo pactado en ${nombreMes(m)}.</p>
+    <div class="aviso ok" style="margin:8px 0"><b>Mi recomendación:</b><ol style="margin:6px 0 0;padding-left:20px">${txt}</ol>${aviso}</div>
+    <button class="btn pri full" data-op="plan">Hacerlo así</button>
+    <button class="btn full" id="impOtra" style="margin-top:6px">Prefiero otra forma</button>
+    <div id="impOpc" style="display:none;margin-top:10px">
     ${D.config.colchonPct?`<button class="opcion" data-op="colchon" ${col<exceso?'disabled style="opacity:.5"':''}>Sacarlo del colchón de imprevistos<small>Te quedan ${fmt(col)} en el colchón este mes</small></button>`:''}
-    <button class="opcion" data-op="ahorro" ${ahorroAcumulado()<exceso?'disabled style="opacity:.5"':''}>Pagarlo con tu ahorro<small>Tienes ${fmt(ahorroAcumulado())} ahorrados${ahorroAcumulado()<exceso?': no alcanza':''}</small></button>
+    ${A>0?`<button class="opcion" data-op="ahorro">${A>=exceso?'Pagarlo con tu ahorro':`Usar tus ${fmt(A)} de ahorro y cubrir el resto`}<small>${A>=exceso?`Tienes ${fmt(A)} ahorrados`:`Después te pregunto cómo cubrir los ${fmt(exceso-A)} que faltan`}</small></button>`:''}
     <button class="opcion" data-op="proximo">Compensarlo el próximo mes<small>A ${esc(e.nombre)} le pacto ${fmt(exceso)} menos en ${nombreMes(sumarMes(m,1))}</small></button>
     <button class="opcion" data-op="repartir">Repartirlo en los próximos 2 meses<small>${fmt(exceso/2)} menos en ${esc(e.nombre)} cada mes</small></button>
     <div class="opcion" style="cursor:default">Quitárselo a otro eje este mes
       <select id="otroEje" style="margin-top:8px">${otros}</select>
       <button class="btn peq" data-op="otro" style="margin-top:8px">Hacerlo así</button></div>
-    <button class="btn full" data-op="nada">Dejarlo así por ahora</button>`);
+    <button class="btn full" data-op="nada">Dejarlo así por ahora</button></div>`);
+  $('impOtra').onclick=()=>{ $('impOpc').style.display=''; $('impOtra').style.display='none'; };
   $('modal').querySelectorAll('[data-op]').forEach(b=>b.onclick=()=>{
     const op=b.dataset.op, n=e.nombre;
+    if(op==='plan'){ aplicarPlan(mov,exceso,plan); guardar(); cerrarModal(); render(); toast('Listo: imprevisto cubierto'); return; }
+    if(op==='ahorro'&&A<exceso){ mov.conAhorro=(mov.conAhorro||0)+A; D.ajustes.push({mes:m,eje:mov.eje,delta:A}); pactar(`Imprevisto en ${n}: usé ${fmt(A)} de mi ahorro.`); guardar(); render(); abrirModalImprevisto(mov,exceso-A); return; }
     if(op==='colchon'){ D.ajustes.push({mes:m,eje:mov.eje,delta:exceso},{mes:m,eje:'_colchon',delta:-exceso}); pactar(`Imprevisto de ${fmt(exceso)} en ${n}: lo cubrí con el colchón.`); }
     else if(op==='ahorro'){ mov.conAhorro=(mov.conAhorro||0)+exceso; D.ajustes.push({mes:m,eje:mov.eje,delta:exceso}); pactar(`Imprevisto de ${fmt(exceso)} en ${n}: lo pagué con mi ahorro.`); }
     else if(op==='proximo'){ D.ajustes.push({mes:m,eje:mov.eje,delta:exceso},{mes:sumarMes(m,1),eje:mov.eje,delta:-exceso}); pactar(`Imprevisto de ${fmt(exceso)} en ${n}: lo compenso en ${nombreMes(sumarMes(m,1))}.`); }
