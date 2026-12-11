@@ -816,7 +816,7 @@ function repararPagoSoat(){
     if(g.reparado||!g.activo||!/soat/i.test(g.nombre)||g.valor!==52300||g.fecha!=='2028-09-16'||!u||u.monto!==52300||!String(u.fecha).startsWith('2026-12')) continue;
     if(g.cuota!==52300) moverPct(g.ejeOrigen,'programados',pctDe(52300-g.cuota));
     Object.assign(g,{valor:470000,fecha:'2027-09-16',apartado:(g.apartado||0)+52300,cuota:52300,reparado:true}); g.pagos.pop();
-    pactar('Corregí el SOAT: el apartado de diciembre se había tomado como pago por error.'); guardar();
+    pactar('Corregí el SOAT: el dinero guardado de diciembre se había tomado como pago por error.'); guardar();
   }
 }
 function actualizarProgramados(){
@@ -826,14 +826,14 @@ function actualizarProgramados(){
     const e=ejeById(g.ejeOrigen), antes=e?e.ideal:0, pc=pctDe(g.cuota);
     moverPct('programados',g.ejeOrigen,pc);
     g.pendLiberar=false; g.avisoLiberado={mes:P,pc,antes,despues:e?e.ideal:0,visto:false};
-    pactar(`Terminé de apartar para “${g.nombre}”: sus ${fmt(g.cuota)} al mes volvieron a ${e?e.nombre:'su eje'}.`); cambio=true;
+    pactar(`Terminé de guardar dinero para “${g.nombre}”: sus ${fmt(g.cuota)} al mes volvieron a ${e?e.nombre:'su eje'}.`); cambio=true;
   }
   for(const g of D.programados){
     if(!g.activo||!g.cuota) continue;
     let m=g.ultimoMes?sumarMes(g.ultimoMes,1):P;
     while(m<=P&&m<mesDe(g.fecha)&&g.apartado<g.valor){
       const monto=Math.min(g.cuota,g.valor-g.apartado);
-      D.movs.push({id:uid(),fecha:m<P?m+'-01':inicioMesActual(hoy),tipo:'gasto',monto,eje:'programados',nota:'Apartado para '+g.nombre,imprevisto:false,auto:'prog:'+g.id});
+      D.movs.push({id:uid(),fecha:m<P?m+'-01':inicioMesActual(hoy),tipo:'gasto',monto,eje:'programados',nota:'Dinero guardado para '+g.nombre,imprevisto:false,auto:'prog:'+g.id});
       g.apartado+=monto; g.ultimoMes=m; m=sumarMes(m,1); cambio=true;
     }
   }
@@ -844,15 +844,15 @@ function pagarProgramado(g,real,fecha){
   fecha=fecha||hoyISO(); real=real||g.valor;
   const nMovs=D.movs.length; g.deshacer={fecha:g.fecha,valor:g.valor,apartado:g.apartado,cuota:g.cuota,ultimoMes:g.ultimoMes,saltos:(g.saltos||[]).slice(),activo:g.activo,pagos:(g.pagos||[]).length,pendLiberar:g.pendLiberar,liberarEn:g.liberarEn};
   let msg;
-  if(real>g.apartado){ const falta=real-g.apartado; D.movs.push({id:uid(),fecha,tipo:'gasto',monto:falta,eje:'programados',nota:`Pago ${g.nombre} (lo que faltó)`,imprevisto:false}); msg=`Pagaste ${g.nombre} por ${fmt(real)}: ${fmt(g.apartado)} salieron de lo apartado y ${fmt(falta)} de este mes.`; g.apartado=0; }
-  else { const sob=g.apartado-real; msg=`Pagaste ${g.nombre} por ${fmt(real)} con lo apartado.${sob?` Te sobraron ${fmt(sob)}${g.frec?': quedan apartados para el próximo.':'.'}`:''}`; g.apartado=g.frec?sob:0; }
+  if(real>g.apartado){ const falta=real-g.apartado; D.movs.push({id:uid(),fecha,tipo:'gasto',monto:falta,eje:'programados',nota:`Pago ${g.nombre} (lo que faltó)`,imprevisto:false}); msg=`Pagaste ${g.nombre} por ${fmt(real)}: ${fmt(g.apartado)} salieron del dinero guardado y ${fmt(falta)} de este mes.`; g.apartado=0; }
+  else { const sob=g.apartado-real; msg=`Pagaste ${g.nombre} por ${fmt(real)} con el dinero guardado.${sob?` Te sobraron ${fmt(sob)}${g.frec?': quedan guardados para el próximo.':'.'}`:''}`; g.apartado=g.frec?sob:0; }
   g.pagos=(g.pagos||[]).concat([{fecha,monto:real}]); g.deshacer.movs=D.movs.slice(nMovs).map(x=>x.id);
   if(g.frec){
     const [a,b,c]=g.fecha.split('-').map(Number), n=new Date(a,b-1+g.frec,Math.min(c,28)); g.fecha=n.toISOString().slice(0,10);
     g.valor=real; g.ultimoMes=mesDe(fecha); g.saltos=[];
     const nueva=cuotaProg(g.valor,g.apartado,g.fecha);
     if(nueva!==g.cuota){ const ok=moverPct(g.ejeOrigen,'programados',pctDe(nueva-g.cuota)); if(ok) g.cuota=nueva; }
-    msg+=` El próximo vence el ${fCorta2(g.fecha)}/${g.fecha.slice(0,4)}: apartas ${fmt(g.cuota)} al mes.`;
+    msg+=` El próximo vence el ${fCorta2(g.fecha)}/${g.fecha.slice(0,4)}: guardas ${fmt(g.cuota)} al mes.`;
   } else {
     g.activo=false; g.pendLiberar=true; g.liberarEn=sumarMes(mesDe(fecha),1);
     msg+=` Ya terminó: desde el mes que viene su cuota de ${fmt(g.cuota)} vuelve a ${(ejeById(g.ejeOrigen)||{}).nombre||'su eje'}.`;
@@ -872,7 +872,7 @@ function subirCuotaProg(g){
   pactar(`Subí la cuota de “${g.nombre}” de ${fmt(g.cuota)} a ${fmt(nueva)} al mes.`); g.cuota=nueva; g.saltos=(g.saltos||[]).filter(x=>x!==P); guardar(); render(); toast('Cuota actualizada');
 }
 function modalPagarProg(g){
-  abrirModal(`<h3>Pagar ${esc(g.nombre)}</h3><p class="small">Llevas ${fmt(g.apartado)} apartados.</p>
+  abrirModal(`<h3>Pagar ${esc(g.nombre)}</h3><p class="small">Llevas ${fmt(g.apartado)} de dinero guardado.</p>
     <label for="ppVal">¿Cuánto pagaste?</label><input id="ppVal" inputmode="numeric" value="${g.valor.toLocaleString('es-CO')}">
     <label for="ppFec">Fecha</label><input id="ppFec" type="date" value="${hoyISO()}">
     <button class="btn pri full" id="ppOk" style="margin-top:12px">Registrar pago</button><button class="btn full" id="ppNo">Cancelar</button>`);
@@ -889,8 +889,8 @@ function modalProgramado(g){
     <label for="gpVal">¿Cuánto cuesta, más o menos?</label><input id="gpVal" inputmode="numeric" value="${g.valor?g.valor.toLocaleString('es-CO'):''}">
     <label for="gpFec">¿Cuándo hay que pagarlo?</label><input id="gpFec" type="date" value="${g.fecha}">
     <label for="gpFrec">¿Cada cuánto se repite?</label><select id="gpFrec">${Object.entries(FRECS).map(([k,v])=>`<option value="${k}" ${Number(k)===g.frec?'selected':''}>${v}</option>`).join('')}</select>
-    ${nuevo?'':`<label for="gpAp">Lo que llevas apartado</label><input id="gpAp" inputmode="numeric" value="${(g.apartado||0).toLocaleString('es-CO')}">`}
-    ${nuevo?`<label for="gpAp">¿Ya tienes algo apartado? (opcional)</label><input id="gpAp" inputmode="numeric" placeholder="$ 0">
+    ${nuevo?'':`<label for="gpAp">Dinero guardado hasta hoy</label><input id="gpAp" inputmode="numeric" value="${(g.apartado||0).toLocaleString('es-CO')}">`}
+    ${nuevo?`<label for="gpAp">¿Ya tienes dinero guardado para esto? (opcional)</label><input id="gpAp" inputmode="numeric" placeholder="$ 0">
     <label for="gpEje">¿De qué eje sale la cuota mensual?</label><select id="gpEje">${ejes.map(e=>`<option value="${e.id}">${esc(e.nombre)}</option>`).join('')}<option value="_todos">De todos los ejes, en proporción</option></select>`:''}
     <p class="small" id="gpPrev" style="margin-top:10px"></p><p class="small" id="gpErr" style="color:var(--bad)"></p>
     <button class="btn full" id="gpAjustar" style="display:none;margin-bottom:8px">Ajustar mis ejes aquí</button>
@@ -911,13 +911,25 @@ function modalProgramado(g){
     if(d.fecha<=hoyISO()){ $('gpPrev').textContent='La fecha debe ser en el futuro.'; return; }
     const c=cuotaProg(d.valor,d.ap,d.fecha), n=Math.max(1,mesesEntre(mesDe(hoyISO()),mesDe(d.fecha)));
     const e=ejeById(d.eje), pc=pctDe(nuevo?c:c-(g.cuota||0)), id0=idealDe(d.eje);
-    $('gpPrev').innerHTML=`Apartarías <b style="color:var(--ink)">${fmt(c)} al mes</b> durante ${n} ${n===1?'mes':'meses'}.${e&&pc?(d.eje==='_todos'?` Cada eje pone un poquito, en proporción, y Gastos programados sube ${pct(pc)}.`:` ${esc(e.nombre)} pasa de ${pct(id0)} a ${pct(r1(id0-pc))} y Gastos programados sube ${pct(pc)}.`):''}`;
+    $('gpPrev').innerHTML=`Guardarías <b style="color:var(--ink)">${fmt(c)} al mes</b> durante ${n} ${n===1?'mes':'meses'}.${e&&pc?(d.eje==='_todos'?` Cada eje pone un poquito, en proporción, y Gastos programados sube ${pct(pc)}.`:` ${esc(e.nombre)} pasa de ${pct(id0)} a ${pct(r1(id0-pc))} y Gastos programados sube ${pct(pc)}.`):''}`;
     if(e&&id0-pc< -0.001){ $('gpErr').textContent=`${e.nombre} no alcanza para esa cuota. Puedes sacarla de todos los ejes o ajustarlos aquí.`; if($('gpAjustar')&&!copia) $('gpAjustar').style.display=''; } };
   ['gpNom','gpVal','gpFec','gpFrec','gpAp','gpEje'].forEach(id=>{ if($(id)) $(id).addEventListener(id==='gpFrec'||id==='gpEje'||id==='gpFec'?'change':'input',prev); });
   if($('gpEje')) $('gpEje').addEventListener('change',()=>{ $('gpEje').dataset.toc='1'; });
   prev();
   $('gpNo').onclick=cerrarModal;
-  if($('gpDel')) $('gpDel').onclick=()=>{ if(!confirm(`¿Eliminar “${g.nombre}”? Lo que ya apartaste queda en Movimientos.`)) return; moverPct('programados',g.ejeOrigen,pctDe(g.cuota)); g.activo=false; g.cuota=0; pactar(`Eliminé el gasto programado “${g.nombre}”.`); guardar(); cerrarModal(); render(); };
+  if($('gpDel')) $('gpDel').onclick=()=>{
+    const terminar=modo=>{ moverPct('programados',g.ejeOrigen,pctDe(g.cuota));
+      if(modo==='ahorro'&&g.apartado){ D.ajusteAhorro=(D.ajusteAhorro||0)+g.apartado; pactar(`Eliminé el gasto programado “${g.nombre}”; sus ${fmt(g.apartado)} de dinero guardado pasaron a mi ahorro.`); }
+      else if(modo==='borrar'){ D.movs=D.movs.filter(x=>x.auto!=='prog:'+g.id); pactar(`Eliminé el gasto programado “${g.nombre}” y borré su dinero guardado de Movimientos.`); }
+      else pactar(`Eliminé el gasto programado “${g.nombre}”.`);
+      g.activo=false; g.cuota=0; g.apartado=0; guardar(); cerrarModal(); render(); toast('Gasto programado eliminado'); };
+    if(!g.apartado){ if(confirm(`¿Eliminar “${g.nombre}”?`)) terminar(''); return; }
+    abrirModal(`<h3>Eliminar ${esc(g.nombre)}</h3><p class="small">Tiene <b>${fmt(g.apartado)}</b> de dinero guardado. ¿Qué hacemos con él?</p>
+      <button class="opcion" data-delm="ahorro">Pasarlo a Ahorro<small>El dinero sigue guardado, ahora sin un pago específico.</small></button>
+      <button class="opcion" data-delm="borrar">Borrarlo de Movimientos<small>Si fue un error y nunca lo guardaste de verdad.</small></button>
+      <button class="btn full" id="delNo">Cancelar</button>`);
+    document.querySelectorAll('[data-delm]').forEach(b=>b.onclick=()=>terminar(b.dataset.delm)); $('delNo').onclick=cerrarModal;
+  };
   $('gpOk').onclick=()=>{
     const d=datos(); if(!d.nombre||!d.valor||!d.fecha){ $('gpErr').textContent='Escribe qué es, cuánto cuesta y cuándo hay que pagarlo.'; return; }
     if(d.fecha<=hoyISO()){ $('gpErr').textContent='La fecha debe ser en el futuro.'; return; }
@@ -928,10 +940,10 @@ function modalProgramado(g){
         if(JSON.stringify(D.config.ejes.map(e=>e.ideal))!==ant) pactar('Ajusté mis ejes al programar un gasto: '+copia.map(x=>`${x.nombre} ${pct(x.ideal)}`).join(', ')+'.'); }
       ejeProg(); if(!moverPct(d.eje,'programados',pctDe(c))){ $('gpErr').textContent=`${(ejeById(d.eje)||{}).nombre} no alcanza: escoge otro eje.`; return; }
       D.programados=D.programados||[]; D.programados.push({id:uid(),nombre:d.nombre,valor:d.valor,fecha:d.fecha,frec:d.frec,apartado:d.ap,inicial:d.ap,cuota:c,ejeOrigen:d.eje,activo:true,creado:hoyISO(),saltos:[]});
-      pactar(`Programé “${d.nombre}” (${fmt(d.valor)}, vence el ${fCorta2(d.fecha)}/${d.fecha.slice(0,4)}): aparto ${fmt(c)} al mes, que salen de ${(ejeById(d.eje)||{}).nombre}.`);
+      pactar(`Programé “${d.nombre}” (${fmt(d.valor)}, vence el ${fCorta2(d.fecha)}/${d.fecha.slice(0,4)}): guardo ${fmt(c)} al mes, que salen de ${(ejeById(d.eje)||{}).nombre}.`);
     } else {
       if(!moverPct(g.ejeOrigen,'programados',pctDe(c-g.cuota))){ $('gpErr').textContent=`${(ejeById(g.ejeOrigen)||{}).nombre} no alcanza para esa cuota.`; return; }
-      Object.assign(g,{nombre:d.nombre,valor:d.valor,fecha:d.fecha,frec:d.frec,cuota:c,apartado:d.ap}); pactar(`Actualicé “${g.nombre}”: aparto ${fmt(c)} al mes.`);
+      Object.assign(g,{nombre:d.nombre,valor:d.valor,fecha:d.fecha,frec:d.frec,cuota:c,apartado:d.ap}); pactar(`Actualicé “${g.nombre}”: guardo ${fmt(c)} al mes.`);
     }
     guardar(); cerrarModal(); confBorrador=null; render(); toast(nuevo?'Gasto programado':'Cambios guardados');
   };
@@ -943,16 +955,16 @@ function renderProgramados(){
   box.innerHTML=gs.length?gs.sort((a,b)=>a.fecha.localeCompare(b.fecha)).map(g=>{
     const pc=g.valor?Math.min(100,g.apartado/g.valor*100):0, ab=progAbierto===g.id, ap=D.movs.find(x=>x.auto==='prog:'+g.id&&mesDe(x.fecha)===P);
     return `<div class="ejeconf"><div class="mcab" data-abrirprog="${g.id}"><div class="l1" style="display:flex;justify-content:space-between;gap:8px"><b>${esc(g.nombre)}</b><span class="small">vence ${fCorta2(g.fecha)}/${g.fecha.slice(2,4)} ${ab?'▴':'▾'}</span></div>
-      <div class="small">Llevas <b style="color:var(--ink)">${fmt(g.apartado)}</b> de ${fmt(g.valor)} · ${fmt(g.cuota)} al mes</div>
+      <div class="small">Llevas <b style="color:var(--ink)">${fmt(g.apartado)}</b> de dinero guardado de ${fmt(g.valor)} · guardas ${fmt(g.cuota)} al mes</div>
       <div class="barra" style="margin-top:6px"><i style="width:${pc}%;background:${(ejeById('programados')||{}).color||'var(--accent)'}"></i></div></div>
       ${ab?`<div class="small" style="margin-top:8px">${FRECS[g.frec]} · la cuota sale de ${esc((ejeById(g.ejeOrigen)||{}).nombre||'')}${g.pagos&&g.pagos.length?` · último pago ${fmt(g.pagos[g.pagos.length-1].monto)} el ${fCorta2(g.pagos[g.pagos.length-1].fecha)}`:''}</div>
-      <div class="acciones" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px"><button class="btn peq pri" data-pagarprog="${g.id}">Ya lo pagué</button>${ap?`<button class="btn peq" data-noaparte="${g.id}">No aparté este mes</button>`:''}<button class="btn peq" data-editprog="${g.id}">Editar</button>${g.deshacer?`<button class="btn peq" data-deshprog="${g.id}">Deshacer el último pago</button>`:''}</div>`:''}</div>`;
+      <div class="acciones" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px"><button class="btn peq pri" data-pagarprog="${g.id}">Ya lo pagué</button>${ap?`<button class="btn peq" data-noaparte="${g.id}">No guardé dinero este mes</button>`:''}<button class="btn peq" data-editprog="${g.id}">Editar</button>${g.deshacer?`<button class="btn peq" data-deshprog="${g.id}">Deshacer el último pago</button>`:''}</div>`:''}</div>`;
   }).join(''):'<p class="small">Aún no tienes gastos programados.</p>';
   const G=id=>D.programados.find(x=>x.id===id);
   box.querySelectorAll('[data-abrirprog]').forEach(b=>b.onclick=()=>{ progAbierto=progAbierto===b.dataset.abrirprog?null:b.dataset.abrirprog; renderProgramados(); });
   box.querySelectorAll('[data-pagarprog]').forEach(b=>b.onclick=()=>modalPagarProg(G(b.dataset.pagarprog)));
   box.querySelectorAll('[data-editprog]').forEach(b=>b.onclick=()=>modalProgramado(G(b.dataset.editprog)));
-  box.querySelectorAll('[data-deshprog]').forEach(b=>b.onclick=()=>{ if(confirm('¿Deshacer el último pago? Vuelve la fecha, el valor y lo apartado de antes.')) deshacerPagoProg(G(b.dataset.deshprog)); });
+  box.querySelectorAll('[data-deshprog]').forEach(b=>b.onclick=()=>{ if(confirm('¿Deshacer el último pago? Vuelven la fecha, el valor y el dinero guardado de antes.')) deshacerPagoProg(G(b.dataset.deshprog)); });
   box.querySelectorAll('[data-noaparte]').forEach(b=>b.onclick=()=>{ const g=G(b.dataset.noaparte), mv=D.movs.find(x=>x.auto==='prog:'+g.id&&mesDe(x.fecha)===P); if(!mv) return;
     D.movs=D.movs.filter(x=>x!==mv); g.apartado=Math.max(0,g.apartado-mv.monto); g.saltos=(g.saltos||[]).concat([P]); guardar(); render(); toast('Listo: este mes no se apartó'); });
 }
@@ -1322,16 +1334,16 @@ function avisos(m){
     const a=g.avisoLiberado, e=ejeById(g.ejeOrigen), ah=D.config.ejes.find(x=>x.id==='ahorro')||D.config.ejes.find(x=>/ahorro/i.test(x.nombre));
     const listo=()=>{ a.visto=true; guardar(); render(); };
     const ac=[['Está bien',listo]];
-    if(ah&&e&&ah.id!==e.id) ac.unshift([`Mandarlos a ${ah.nombre}`,()=>{ if(moverPct(e.id,ah.id,a.pc)){ pactar(`Mandé los ${fmt(g.cuota)} que apartaba para “${g.nombre}” a ${ah.nombre}.`); toast(`Listo: van a ${ah.nombre}`); } listo(); }]);
-    out.push({c:'ok',t:`Ya terminaste de pagar <b>${esc(g.nombre)}</b>. Los ${fmt(g.cuota)} que apartabas cada mes volvieron a ${esc(e?e.nombre:'su eje')}${e&&e.id!=='_todos'?` (de ${pct(a.antes)} a ${pct(a.despues)})`:''}.`,ac});
+    if(ah&&e&&ah.id!==e.id) ac.unshift([`Mandarlos a ${ah.nombre}`,()=>{ if(moverPct(e.id,ah.id,a.pc)){ pactar(`Mandé los ${fmt(g.cuota)} que guardaba para “${g.nombre}” a ${ah.nombre}.`); toast(`Listo: van a ${ah.nombre}`); } listo(); }]);
+    out.push({c:'ok',t:`Ya terminaste de pagar <b>${esc(g.nombre)}</b>. Los ${fmt(g.cuota)} que guardabas cada mes volvieron a ${esc(e?e.nombre:'su eje')}${e&&e.id!=='_todos'?` (de ${pct(a.antes)} a ${pct(a.despues)})`:''}.`,ac});
   }
   if(m===mesDe(hoyISO())) for(const g of (D.programados||[]).filter(x=>x.activo)){
     const d=Math.round((new Date(g.fecha+'T12:00:00')-new Date(hoyISO()+'T12:00:00'))/86400000);
     if(d<=30){ const pc=g.valor?Math.round(g.apartado/g.valor*100):0;
-      out.push({c:d<0||pc<100?'warn':'ok',t:d<0?`<b>${esc(g.nombre)}</b> venció hace ${-d} ${-d===1?'día':'días'}. ¿Ya lo pagaste?`:`En ${d} ${d===1?'día':'días'} vence <b>${esc(g.nombre)}</b>: llevas ${fmt(g.apartado)} de ${fmt(g.valor)} (${pc}%).`,ac:[['Ya lo pagué',()=>modalPagarProg(g)]]}); }
+      out.push({c:d<0||pc<100?'warn':'ok',t:d<0?`<b>${esc(g.nombre)}</b> venció hace ${-d} ${-d===1?'día':'días'}. ¿Ya lo pagaste?`:`En ${d} ${d===1?'día':'días'} vence <b>${esc(g.nombre)}</b>: llevas ${fmt(g.apartado)} de dinero guardado de ${fmt(g.valor)} (${pc}%).`,ac:[['Ya lo pagué',()=>modalPagarProg(g)]]}); }
     const sinAp=(g.saltos||[]).includes(m);
     if(sinAp&&g.cuota){ const quedan=Math.max(0,mesesEntre(m,mesDe(g.fecha))-1), falta=g.valor-g.apartado-g.cuota*quedan;
-      if(falta>0) out.push({c:'warn',t:`Este mes no apartaste para <b>${esc(g.nombre)}</b>. Con la cuota de ${fmt(g.cuota)} te faltarían ${fmt(falta)} cuando venza.`,ac:[[`Subir la cuota a ${fmt(Math.ceil((g.valor-g.apartado)/Math.max(1,quedan)/100)*100)}`,()=>{ subirCuotaProg(g); }],['Lo cubro al final',()=>{ g.saltos=g.saltos.filter(x=>x!==m); g.aceptaFalta=true; guardar(); render(); }]]}); }
+      if(falta>0) out.push({c:'warn',t:`Este mes no guardaste dinero para <b>${esc(g.nombre)}</b>. Con la cuota de ${fmt(g.cuota)} te faltarían ${fmt(falta)} cuando venza.`,ac:[[`Subir la cuota a ${fmt(Math.ceil((g.valor-g.apartado)/Math.max(1,quedan)/100)*100)}`,()=>{ subirCuotaProg(g); }],['Lo cubro al final',()=>{ g.saltos=g.saltos.filter(x=>x!==m); g.aceptaFalta=true; guardar(); render(); }]]}); }
   }
   if(m===mesDe(hoyISO())&&D.avisoColchon&&!D.avisoColchon.visto) out.push({c:'ok',t:`Unimos el colchón de imprevistos con Ahorro: ahora Ahorro es ${pct(D.avisoColchon.despues)} (antes ${pct(D.avisoColchon.antes)}). Cuando anotes un imprevisto, puedes pagarlo con tu ahorro.`,ac:[['Entendido',()=>{ D.avisoColchon.visto=true; guardar(); render(); }]]});
   if(m===mesDe(hoyISO())){ const pv=sumarMes(m,-1), ep=(D.extraPasado||{})[pv];
@@ -1800,7 +1812,7 @@ function proximosPagos(m,ini,fin){
       const f=r.tipo==='suscripcion'&&r.dia?diaEn(r.dia):ini; if(f) out.push({id:r.id,fecha:f,monto:r.monto,eje:r.eje,nota:r.nombre});
     }
   }
-  if(m>P) for(const g of D.programados||[]) if(g.activo&&g.cuota&&m<mesDe(g.fecha)) out.push({id:g.id,fecha:ini,monto:g.cuota,eje:'programados',nota:'Apartar para '+g.nombre});
+  if(m>P) for(const g of D.programados||[]) if(g.activo&&g.cuota&&m<mesDe(g.fecha)) out.push({id:g.id,fecha:ini,monto:g.cuota,eje:'programados',nota:'Guardar para '+g.nombre});
   for(const p of D.prestamos||[]) if(p.estado==='abierto'&&p.tipo==='yoDebo'&&p.fechaPago&&p.fechaPago>hoy&&p.fechaPago>=ini&&p.fechaPago<=fin) out.push({id:p.id,fecha:p.fechaPago,monto:pendientePrest(p),eje:'deudas',nota:'Pagarle a '+p.persona});
   return out;
 }
@@ -2327,7 +2339,7 @@ function procesar(texto, auto, fechaDada){
   }
   const pg=r.tipo==='gasto'&&progPorTexto(texto), tn=norm(texto);
   if(pg&&/(ahorr|apart|guard|bolsillo|cuota)/.test(tn)&&!/(pague|pago el|pagar|renove)/.test(tn)){
-    return responder(`El apartado de <b>${esc(pg.nombre)}</b> se anota solo cada mes (${fmt(pg.cuota)}), así que no tienes que anotarlo. Llevas ${fmt(pg.apartado)} de ${fmt(pg.valor)}. Solo pasa esa plata a tu bolsillo. Si algún mes no apartaste, ábrelo en Metas → Gastos programados y toca “No aparté este mes”.`);
+    return responder(`El dinero guardado para <b>${esc(pg.nombre)}</b> se anota solo cada mes (${fmt(pg.cuota)}), así que no tienes que anotarlo. Llevas ${fmt(pg.apartado)} de ${fmt(pg.valor)}. Solo pasa esa plata a tu bolsillo. Si algún mes no lo guardaste, ábrelo en Metas → Gastos programados y toca “No guardé dinero este mes”.`);
   }
   const cerca=pg&&r.monto>=pg.valor*0.8&&(new Date(pg.fecha+'T12:00:00')-new Date(hoyISO()+'T12:00:00'))/86400000<=60;
   if(pg&&!cerca&&!/(pague|pago|pagar|renove|compre|saque)/.test(tn)) return responder(`¿Eso fue el pago de <b>${esc(pg.nombre)}</b>? Si ya lo pagaste, escribe “pagué ${esc(pg.nombre.toLowerCase())} ${fmt(r.monto)}” o tócalo en Metas → Gastos programados → Ya lo pagué.`);
