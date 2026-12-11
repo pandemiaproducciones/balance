@@ -2329,7 +2329,8 @@ function procesar(texto, auto, fechaDada){
   if(pg&&/(ahorr|apart|guard|bolsillo|cuota)/.test(tn)&&!/(pague|pago el|pagar|renove)/.test(tn)){
     return responder(`El apartado de <b>${esc(pg.nombre)}</b> se anota solo cada mes (${fmt(pg.cuota)}), así que no tienes que anotarlo. Llevas ${fmt(pg.apartado)} de ${fmt(pg.valor)}. Solo pasa esa plata a tu bolsillo. Si algún mes no apartaste, ábrelo en Metas → Gastos programados y toca “No aparté este mes”.`);
   }
-  if(pg&&!/(pague|pago|pagar|renove|compre|saque)/.test(tn)) return responder(`¿Eso fue el pago de <b>${esc(pg.nombre)}</b>? Si ya lo pagaste, escribe “pagué ${esc(pg.nombre.toLowerCase())} ${fmt(r.monto)}” o tócalo en Metas → Gastos programados → Ya lo pagué.`);
+  const cerca=pg&&r.monto>=pg.valor*0.8&&(new Date(pg.fecha+'T12:00:00')-new Date(hoyISO()+'T12:00:00'))/86400000<=60;
+  if(pg&&!cerca&&!/(pague|pago|pagar|renove|compre|saque)/.test(tn)) return responder(`¿Eso fue el pago de <b>${esc(pg.nombre)}</b>? Si ya lo pagaste, escribe “pagué ${esc(pg.nombre.toLowerCase())} ${fmt(r.monto)}” o tócalo en Metas → Gastos programados → Ya lo pagué.`);
   if(pg&&mesDe(pg.fecha)>sumarMes(mesDe(hoyISO()),2)&&r.monto<pg.valor*0.5) return responder(`${esc(pg.nombre)} vence el ${fCorta2(pg.fecha)}/${pg.fecha.slice(0,4)} y cuesta ${fmt(pg.valor)}, así que ${fmt(r.monto)} no parece el pago completo. Si de verdad lo pagaste, márcalo en Metas → Gastos programados → Ya lo pagué.`);
   if(pg){ const msg=pagarProgramado(pg,r.monto,F); guardar(); render(); return responder(msg); }
   if(r.tipo==='ingreso'||r.eje){
