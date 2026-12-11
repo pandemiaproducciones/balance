@@ -235,7 +235,7 @@ nav button.act{color:var(--accent);font-weight:600}
       <select id="cTipoIng"><option value="fijo">Salario fijo</option><option value="variable">Ingresos variables</option></select>
       <p class="small" id="tipoIngAyuda" style="margin:6px 0 10px"></p>
       <div id="bloqueCiclo">
-      <p class="small" style="margin:0 0 6px">Tu mes empieza cuando llega el sueldo: si te pagan a final de mes, lo que gastes desde ese día cuenta para el mes siguiente. Si tu banco te avisa la nómina por SMS, se detecta solo.</p>
+      <p class="small" style="margin:0 0 6px">Tu mes empieza cuando llega el sueldo.</p>
       <div id="ciclosInfo" class="small"></div>
       <div class="fila" style="margin-top:6px"><input type="date" id="cicloFecha" aria-label="Fecha en que llegó el sueldo"><button class="btn" id="btnCiclo" style="flex:0 0 auto">Marcar llegada del sueldo</button></div>
       </div>
@@ -561,9 +561,9 @@ function pintarConexion(){
   if(NUBE){
     box.innerHTML=`<p style="margin:0 0 6px">Conectado como <b>${esc(NUBE.n)}</b>. Tus datos se guardan cifrados.</p>
       <button class="btn full" id="cxProbar">Probar conexión</button>
-      <button class="btn full" id="cxSiri">Configurar Siri</button>
-      <button class="btn full" id="cxAuto">Automatizar compras (SMS del banco)</button>
-      <button class="btn full" id="cxLog">Últimos mensajes recibidos</button>
+      <button class="btn full" id="cxSiri" hidden>Configurar Siri</button>
+      <button class="btn full" id="cxAuto" hidden>Automatizar compras (SMS del banco)</button>
+      <button class="btn full" id="cxLog" hidden>Últimos mensajes recibidos</button>
       <button class="btn full" id="cxClave">Cambiar contraseña</button>
       <button class="btn full danger" id="cxSalir">Desconectar este dispositivo</button>`;
     $('cxProbar').onclick=async()=>{
@@ -585,7 +585,7 @@ function modalLog(){
   const L=D.avisosLog||[];
   abrirModal(`<h3>Últimos mensajes recibidos</h3>
     <p class="small">Lo que le llegó a Balance desde los SMS y qué hizo con cada uno.</p>
-    ${L.length?L.map(x=>`<div class="item" style="padding:8px 0;border-bottom:1px solid var(--line)"><div class="small">${esc(String(x.f).replace('T',' ').slice(0,16))}</div><div>${esc(x.t)}</div><div class="small"><b>${esc(x.r)}</b></div></div>`).join(''):'<p>Todavía no ha llegado ningún mensaje. Si te llegó un SMS del banco y no aparece aquí, la automatización del iPhone no lo envió.</p>'}
+    ${L.length?L.map(x=>`<div class="item" style="padding:8px 0;border-bottom:1px solid var(--line)"><div class="small">${esc(String(x.f).replace('T',' ').slice(0,16))}</div><div>${esc(x.t)}</div><div class="small"><b>${esc(x.r)}</b></div></div>`).join(''):'<p>Todavía no ha llegado ningún mensaje. Aquí aparecen los SMS que tu celular le envía a Balance.</p>'}
     <button class="btn full" id="lgNo" style="margin-top:12px">Cerrar</button>`);
   $('lgNo').onclick=cerrarModal;
 }
@@ -975,9 +975,10 @@ $('btnAddProg').onclick=()=>modalProgramado(null);
 function modalCuadre(m){
   D.cuadres=D.cuadres||{};
   const prev=D.cuadres[sumarMes(m,-1)], ya=D.cuadres[m];
-  const disp=disponibleMes(m);
+  const tarde=tipoIng()!=='variable' && sumarMes(m,1)===mesDe(hoyISO()), sig=sumarMes(m,1);
+  const disp=disponibleMes(m)+(tarde?disponibleMes(sig):0);
   abrirModal(`<h3>Cuadrar ${nombreMes(m)} con el banco</h3>
-    <p class="small">Comparo lo que tienes en la cuenta con lo que anotaste. Si falta plata, es porque hubo gastos sin anotar.${tipoIng()==='variable'?'':' Hazlo antes de que llegue el sueldo.'}</p>
+    <p class="small">Comparo lo que tienes en la cuenta con lo que anotaste. Si falta plata, es porque hubo gastos sin anotar.${tipoIng()==='variable'?'':tarde?` Ya llegó el sueldo: escribe lo que tienes hoy, con el sueldo incluido; yo descuento lo de ${nombreMes(sig).split(' ')[0]}.`:' Hazlo antes de que llegue el sueldo.'}</p>
     <label for="cqIni">¿Cuánto tenías en la cuenta al empezar el mes${tipoIng()==='variable'?'':', antes de que llegara el sueldo'}?</label><input id="cqIni" inputmode="numeric" value="${ya?ya.inicio.toLocaleString('es-CO'):prev?prev.real.toLocaleString('es-CO'):''}" placeholder="$ 0">
     <label for="cqReal">¿Cuánto tienes hoy en la cuenta, sin contar bolsillos?</label><input id="cqReal" inputmode="numeric" placeholder="$ 0">
     <p class="small" style="margin-top:4px">Si sacaste efectivo, cuéntalo como gastado.</p>
@@ -1171,14 +1172,31 @@ function sugerirEje(a){
   if(!a.comercio||/^app\b/i.test(a.comercio.trim())) return '';
   return detectarEje(a.comercio.replace(/^pse\s+/i,'')) || '';
 }
+function cuadrePendiente(m){ return tipoIng()!=='variable' && !!D.config.ingresoMensual && !(D.cuadres||{})[m] && !(D.config.cuadreOmitido||{})[m] && D.movs.some(x=>mesDe(x.fecha)===m); }
+function confirmarSueldo(hacer){
+  const m=mesDe(hoyISO());
+  if(!cuadrePendiente(m)){ hacer(); return; }
+  abrirModal(`<h3>Antes de empezar el mes nuevo</h3>
+    <p class="small">¿Cuadramos <b>${nombreMes(m)}</b> con el banco? Así lo que no anotaste no se queda por fuera. Puedes contar el sueldo que acaba de llegar: yo lo descuento.</p>
+    <button class="btn pri full" id="csCuadrar">Cuadrar ${nombreMes(m).split(' ')[0]}</button><button class="btn full" id="csSin">Empezar sin cuadrar</button><button class="btn full" id="csNo">Cancelar</button>`);
+  $('csCuadrar').onclick=()=>{ cerrarModal(); if(hacer()) modalCuadre(m); };
+  $('csSin').onclick=()=>{ cerrarModal(); D.config.cuadreOmitido=D.config.cuadreOmitido||{}; D.config.cuadreOmitido[m]=true; hacer(); };
+  $('csNo').onclick=cerrarModal;
+}
 function renderSueldo(){
   const box=$('sueldoBox'); if(!box) return;
   const hoy=hoyISO(), dia=Number(hoy.slice(8,10)), ini=inicioCiclo(hoy);
   const reciente=ini && (new Date(hoy)-new Date(ini))<20*86400000;
-  const Pm=mesDe(hoy), finMes=tipoIng()==='variable'?dia>=new Date(Number(hoy.slice(0,4)),Number(hoy.slice(5,7)),0).getDate()-3:(dia>=20&&!reciente), sinCuadre=D.config.ingresoMensual&&finMes&&!(D.cuadres||{})[Pm]&&D.movs.some(x=>mesDe(x.fecha)===Pm);
-  box.innerHTML = (sinCuadre?`<div class="aviso ok">Se acaba el mes: es buen momento para <b>cuadrar con el banco</b>${tipoIng()==='variable'?'':', antes de que llegue el sueldo'}. Así lo que no anotaste no se queda por fuera.<div class="acciones"><button class="btn peq" id="cuadreAv">Cuadrar ahora</button></div></div>`:'')+((tipoIng()!=='variable' && dia>=20 && !reciente && D.config.ingresoMensual) ? `<div class="aviso ok">¿Ya te llegó el sueldo? Si sí, desde hoy todo cuenta para ${nombreMes(sumarMes(mesCal(hoy),1))}.<div class="acciones"><button class="btn peq" id="sueldoSi">Sí, ya llegó</button></div></div>` : '');
+  const Pm=mesDe(hoy), finMes=tipoIng()==='variable'?dia>=new Date(Number(hoy.slice(0,4)),Number(hoy.slice(5,7)),0).getDate()-3:(dia>=25&&!reciente), sinCuadre=D.config.ingresoMensual&&finMes&&!(D.cuadres||{})[Pm]&&D.movs.some(x=>mesDe(x.fecha)===Pm);
+  box.innerHTML = (sinCuadre?`<div class="aviso ok">Se acaba el mes: es buen momento para <b>cuadrar con el banco</b>${tipoIng()==='variable'?'':', antes de que llegue el sueldo'}. Así lo que no anotaste no se queda por fuera.<div class="acciones"><button class="btn peq" id="cuadreAv">Cuadrar ahora</button></div></div>`:'')+((tipoIng()!=='variable' && dia>=26 && !reciente && D.config.ingresoMensual) ? `<div class="aviso ok">¿Ya te llegó el sueldo? Si sí, desde hoy todo cuenta para ${nombreMes(sumarMes(mesCal(hoy),1))}.<div class="acciones"><button class="btn peq" id="sueldoSi">Sí, ya llegó</button></div></div>` : '');
+  const prevM=sumarMes(Pm,-1), diasIni=ini?(new Date(hoy)-new Date(ini))/86400000:99;
+  if(tipoIng()!=='variable' && reciente && diasIni<=10 && cuadrePendiente(prevM)){
+    box.insertAdjacentHTML('beforeend',`<div class="aviso ok">Llegó el sueldo y <b>${nombreMes(prevM)}</b> quedó sin cuadrar con el banco. Hazlo ahora para que lo que no anotaste no se quede por fuera.<div class="acciones"><button class="btn peq" id="cuadrePrev">Cuadrar ${nombreMes(prevM).split(' ')[0]}</button><button class="btn peq" id="cuadrePrevNo">Ahora no</button></div></div>`);
+    $('cuadrePrev').onclick=()=>modalCuadre(prevM);
+    $('cuadrePrevNo').onclick=()=>{ D.config.cuadreOmitido=D.config.cuadreOmitido||{}; D.config.cuadreOmitido[prevM]=true; guardar(); render(); };
+  }
   if($('cuadreAv')) $('cuadreAv').onclick=()=>modalCuadre(Pm);
-  const b=$('sueldoSi'); if(b) b.onclick=()=>{ iniciarCiclo(hoy); guardar(); render(); toast(`Empieza el mes de ${nombreMes(etiquetaCiclo(hoy))}`); };
+  const b=$('sueldoSi'); if(b) b.onclick=()=>confirmarSueldo(()=>{ if(!iniciarCiclo(hoy)) return false; guardar(); render(); toast(`Empieza el mes de ${nombreMes(etiquetaCiclo(hoy))}`); return true; });
   const info=$('ciclosInfo');
   if(info){
     const cs=(D.ciclos||[]).slice(-4).reverse();
@@ -2166,7 +2184,7 @@ $('cIng').addEventListener('input',marcarIng);
 const AYUDA_ING={fijo:'Tus ejes se calculan siempre sobre tu salario, para que sean estables mes a mes. Si te entra algo extra, no los mueve: te pregunto a dónde lo mandas.',variable:'Los ejes se calculan sobre un ingreso tentativo. Tu mes va del 1 al último día, y al cerrar cada mes comparo lo que entró con lo tentativo.'};
 function pintarTipoIng(){ const t=tipoIng(); $('cTipoIng').value=t; $('tipoIngAyuda').textContent=AYUDA_ING[t]; $('bloqueCiclo').style.display=t==='variable'?'none':''; $('lblIng').textContent=t==='variable'?'Ingreso tentativo al mes':'Ingreso neto mensual fijo'; }
 $('cTipoIng').onchange=()=>{ const t=$('cTipoIng').value; D.config.tipoIngreso=t; if(confBorrador) confBorrador.tipoIngreso=t; pactar(`Cambié mi tipo de ingreso a: ${$('cTipoIng').selectedOptions[0].textContent}.`); mesVista=mesDe(hoyISO()); movSync=null; guardar(); pintarTipoIng(); $('cTipoIng').blur(); render(); toast('Tipo de ingreso guardado'); };
-$('btnCiclo').onclick=()=>{ const f=$('cicloFecha').value; if(!f){ toast('Escoge la fecha en que llegó el sueldo'); return; } if(!iniciarCiclo(f)){ toast('Ya hay una llegada del sueldo registrada cerca de esa fecha'); return; } guardar(); render(); toast(`Listo: desde el ${f.slice(8,10)}/${f.slice(5,7)} cuenta para ${nombreMes(etiquetaCiclo(f))}`); };
+$('btnCiclo').onclick=()=>{ const f=$('cicloFecha').value; if(!f){ toast('Escoge la fecha en que llegó el sueldo'); return; } confirmarSueldo(()=>{ if(!iniciarCiclo(f)){ toast('Ya hay una llegada del sueldo registrada cerca de esa fecha'); return false; } guardar(); render(); toast(`Listo: desde el ${f.slice(8,10)}/${f.slice(5,7)} cuenta para ${nombreMes(etiquetaCiclo(f))}`); return true; }); };
 $('btnAddEje').onclick=()=>{ confBorrador.ejes.push({id:'eje'+uid(),nombre:'Nuevo eje',color:'#888780',ideal:0,palabras:''}); marcarEjes(); pintarEjesConf(); };
 function guardarIngresos(listo){
   const viejo=D.config.ingresoMensual||0, ing=numDe($('cIng').value)||viejo, col=Number($('cCol').value.replace(',','.'))||0, col0=Number(D.config.colchonPct)||0, colCambio=$('cCol').value!==''&&col!==col0;
