@@ -659,6 +659,22 @@ function pasarSobranteExtras(){
     pactar(`Me sobraron ${fmt(sob)} del ingreso extra de ${nombreMes(pv)} y pasaron a mi ahorro.`); }
   guardar();
 }
+/* fugas de plata: cada 2 meses, solo informa */
+function fugas(P){
+  const meses=[...new Set(D.movs.map(x=>mesDe(x.fecha)))].sort(), desde=meses[0];
+  if(!desde||P<=desde) return null;
+  const n=mesesEntre(desde,P); if(n<2||n%2!==0) return null;
+  D.fugasVistas=D.fugasVistas||{}; if(D.fugasVistas[P]) return null;
+  const m1=sumarMes(P,-2), m2=sumarMes(P,-1), fuera=['deudas','programados',ejeAhorroId()];
+  const grupos={};
+  D.movs.filter(x=>x.tipo==='gasto'&&!x.auto&&!x.cuadre&&x.monto<=50000&&!fuera.includes(x.eje)&&[m1,m2].includes(mesDe(x.fecha))).forEach(x=>{
+    const pal=norm(x.nota||'').replace(/[^a-zñ ]/g,' ').split(/\s+/).filter(w=>w.length>2)[0]; if(!pal) return;
+    const k=pal.replace(/(es|s)$/,''); (grupos[k]=grupos[k]||{nombre:(x.nota||'').split(/\s+/)[0],n:0,t:0}); grupos[k].n++; grupos[k].t+=x.monto; });
+  const top=Object.values(grupos).filter(g=>g.n>=6&&g.t>=30000).sort((a,b)=>b.t-a.t).slice(0,3);
+  if(!top.length) return null;
+  const cap=t=>t.charAt(0).toUpperCase()+t.slice(1).toLowerCase();
+  return {c:'ok',t:`<b>Fugas de plata</b> (${nombreMes(m1).split(' ')[0]} y ${nombreMes(m2).split(' ')[0]})`+top.map(g=>`<div style="margin-top:6px">${esc(cap(g.nombre))}: ${fmt(g.t)} · ${g.n} veces → <b>${fmt(g.t*6)} al año</b></div>`).join(''),ac:[['Cerrar',()=>{ D.fugasVistas[P]=true; guardar(); render(); }]]};
+}
 function colchonRestante(m){ return colchonMes(m) + ajusteEje(m,'_colchon'); }
 
 /* ---------- interpretar texto dictado ---------- */
@@ -1298,6 +1314,7 @@ function avisos(m){
       const listo=()=>{ D.config.revExtra=D.config.revExtra||{}; D.config.revExtra[m]=true; guardar(); render(); };
       out.push({c:'ok',t:`En ${con.length} de los últimos 6 meses te entraron ingresos extra, en promedio <b>${fmt(prom)}</b>. ¿Quieres contar una parte como ingreso fijo? Lo prudente es la mitad: ${fmt(parte)}.`,ac:[[`Sumar ${fmt(parte)} a mi salario`,()=>{ modalCambioIngreso(I,I+parte,()=>{ listo(); }); }],['Dejarlo así',listo]]}); }
   }
+  if(m===mesDe(hoyISO())){ const fg=fugas(m); if(fg) out.push(fg); }
   if(!D.config.ingresoMensual) out.push({c:'ok',t:'Bienvenido a <b>Balance</b>. Para empezar, escribe tu ingreso neto mensual y revisa el % ideal de cada eje.',ac:[['Ir a Ajustes','ajustes']]});
   const ant=sumarMes(m,-1), ant2=sumarMes(m,-2);
   for(const e of D.config.ejes){
