@@ -891,7 +891,7 @@ function modalProgramado(g){
     <label for="gpFrec">¿Cada cuánto se repite?</label><select id="gpFrec">${Object.entries(FRECS).map(([k,v])=>`<option value="${k}" ${Number(k)===g.frec?'selected':''}>${v}</option>`).join('')}</select>
     ${nuevo?'':`<label for="gpAp">Dinero guardado hasta hoy</label><input id="gpAp" inputmode="numeric" value="${(g.apartado||0).toLocaleString('es-CO')}">`}
     ${nuevo?`<label for="gpAp">¿Ya tienes dinero guardado para esto? (opcional)</label><input id="gpAp" inputmode="numeric" placeholder="$ 0">
-    <label for="gpEje">¿De qué eje sale la cuota mensual?</label><select id="gpEje">${ejes.map(e=>`<option value="${e.id}">${esc(e.nombre)}</option>`).join('')}<option value="_todos">De todos los ejes, en proporción</option></select>`:''}
+    <label for="gpEje">¿Qué eje le cede espacio?</label><p class="small" id="gpEjeAyuda" style="margin:2px 0 6px">Tu salario ya está repartido entre tus ejes. Para guardar esta cuota cada mes, uno tiene que bajar.</p><select id="gpEje">${ejes.map(e=>`<option value="${e.id}">${esc(e.nombre)}</option>`).join('')}<option value="_todos">De todos los ejes, en proporción</option></select>`:''}
     <p class="small" id="gpPrev" style="margin-top:10px"></p><p class="small" id="gpErr" style="color:var(--bad)"></p>
     <button class="btn full" id="gpAjustar" style="display:none;margin-bottom:8px">Ajustar mis ejes aquí</button>
     <div id="gpEjes" style="display:none;margin-bottom:10px"></div>
@@ -911,6 +911,7 @@ function modalProgramado(g){
     if(d.fecha<=hoyISO()){ $('gpPrev').textContent='La fecha debe ser en el futuro.'; return; }
     const c=cuotaProg(d.valor,d.ap,d.fecha), n=Math.max(1,mesesEntre(mesDe(hoyISO()),mesDe(d.fecha)));
     const e=ejeById(d.eje), pc=pctDe(nuevo?c:c-(g.cuota||0)), id0=idealDe(d.eje);
+    if($('gpEjeAyuda')) $('gpEjeAyuda').textContent=`Tu salario ya está repartido entre tus ejes. Para guardar ${fmt(c)} al mes, uno tiene que bajar.`;
     $('gpPrev').innerHTML=`Guardarías <b style="color:var(--ink)">${fmt(c)} al mes</b> durante ${n} ${n===1?'mes':'meses'}.${e&&pc?(d.eje==='_todos'?` Cada eje pone un poquito, en proporción, y Gastos programados sube ${pct(pc)}.`:` ${esc(e.nombre)} pasa de ${pct(id0)} a ${pct(r1(id0-pc))} y Gastos programados sube ${pct(pc)}.`):''}`;
     if(e&&id0-pc< -0.001){ $('gpErr').textContent=`${e.nombre} no alcanza para esa cuota. Puedes sacarla de todos los ejes o ajustarlos aquí.`; if($('gpAjustar')&&!copia) $('gpAjustar').style.display=''; } };
   ['gpNom','gpVal','gpFec','gpFrec','gpAp','gpEje'].forEach(id=>{ if($(id)) $(id).addEventListener(id==='gpFrec'||id==='gpEje'||id==='gpFec'?'change':'input',prev); });
