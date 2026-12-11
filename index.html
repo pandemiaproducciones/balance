@@ -144,7 +144,7 @@ nav button.act{color:var(--accent);font-weight:600}
       <div class="stat"><div class="l">Ahorro acumulado</div><div class="v" id="sCol"></div></div>
     </div>
     <p class="small" id="guardadoInfo" style="margin:-4px 0 8px;text-align:center"></p>
-    <button class="btn full" id="btnCuadre" style="margin:0 0 12px;background:var(--accent-soft);border-color:var(--accent);color:var(--accent);font-weight:600">Cuadrar con el banco</button>
+    <button class="btn full" id="btnCuadre" style="margin:0 0 12px;background:var(--accent-soft);border-color:var(--accent);color:var(--accent);font-weight:600">¿Cuánto debería tener?</button>
     <div class="card">
       <h2>Tu figura del mes</h2>
       <div class="leyenda">
@@ -162,6 +162,7 @@ nav button.act{color:var(--accent);font-weight:600}
 
   <!-- ANOTAR -->
   <section class="vista" id="v-anotar">
+    <div id="franja"></div>
     <div class="card">
       <h2>Asistente</h2>
       <div id="chat" class="chat"></div>
@@ -221,9 +222,9 @@ nav button.act{color:var(--accent);font-weight:600}
     </div>
     <div class="card">
       <h2>Préstamos</h2>
-      <p class="small" style="margin:0">Plata que prestaste o que te prestaron amigos o familia. No cuenta en tus ejes, pero sí en tu disponible.</p>
+      <p class="small" style="margin:0">Dinero que prestaste o que te prestaron amigos o familia. No cuenta en tus ejes, pero sí en tu disponible.</p>
       <div id="prestamosLista"></div>
-      <div class="fila" style="margin-top:10px"><button class="btn" id="btnPreste">+ Presté plata</button><button class="btn" id="btnMePrestaron">+ Me prestaron</button></div>
+      <div class="fila" style="margin-top:10px"><button class="btn" id="btnPreste">+ Presté dinero</button><button class="btn" id="btnMePrestaron">+ Me prestaron</button></div>
     </div>
   </section>
 
@@ -231,7 +232,7 @@ nav button.act{color:var(--accent);font-weight:600}
   <section class="vista" id="v-ajustes">
     <div class="card">
       <h2>Ingresos</h2>
-      <label for="cTipoIng" style="margin-top:0">¿Cómo te llega la plata?</label>
+      <label for="cTipoIng" style="margin-top:0">¿Cómo te llega el dinero?</label>
       <select id="cTipoIng"><option value="fijo">Salario fijo</option><option value="variable">Ingresos variables</option></select>
       <p class="small" id="tipoIngAyuda" style="margin:6px 0 10px"></p>
       <div id="bloqueCiclo">
@@ -607,7 +608,7 @@ function baseMes(m){ return D.config.ingresoMensual||0; }
 function ingresosMes(m){
   return (tipoIng()==='variable'?0:D.config.ingresoMensual) + D.movs.filter(x=>x.tipo==='ingreso'&&mesDe(x.fecha)===m).reduce((s,x)=>s+x.monto,0);
 }
-function gastoEje(m,eje){ return D.movs.filter(x=>x.tipo==='gasto'&&x.eje===eje&&mesDe(x.fecha)===m).reduce((s,x)=>s+x.monto,0); }
+function gastoEje(m,eje){ const gp=esGuardarPropio(ejeById(eje)); return D.movs.filter(x=>x.tipo==='gasto'&&x.eje===eje&&mesDe(x.fecha)===m).reduce((s,x)=>s+x.monto-(x.deGuardado||0)-(gp?(x.conAhorro||0):0),0); }
 function gastoTotal(m){ return D.movs.filter(x=>x.tipo==='gasto'&&mesDe(x.fecha)===m).reduce((s,x)=>s+x.monto,0); }
 function ahorroUsado(m){ return D.movs.filter(x=>x.tipo==='gasto'&&mesDe(x.fecha)===m).reduce((s,x)=>s+(x.conAhorro||0),0); }
 function prestamosNetoMes(m){
@@ -619,12 +620,40 @@ function prestamosNetoMes(m){
   }
   return n;
 }
-function disponibleMes(m){ return ingresosMes(m) - gastoTotal(m) + ahorroUsado(m) - prestamosNetoMes(m); }
+function disponibleMes(m){ return ingresosMes(m) - gastoTotal(m) + ahorroUsado(m) + deGuardadoMes(m) - prestamosNetoMes(m); }
 function ajusteEje(m,eje){ return D.ajustes.filter(a=>a.mes===m&&a.eje===eje).reduce((s,a)=>s+a.delta,0); }
 function presupuesto(m,eje){ if(eje==='programados'&&m===mesDe(hoyISO())){ const gs=(D.programados||[]).filter(g=>g.activo&&g.cuota); if(gs.length) return gs.reduce((a,g)=>a+g.cuota,0)+ajusteEje(m,eje); } const e=ejeById(eje); return (e?e.ideal:0)/100*baseMes(m) + ajusteEje(m,eje); }
 function colchonMes(m){ return D.config.colchonPct/100*baseMes(m); }
 function ejeAhorroId(){ const e=D.config.ejes.find(x=>x.id==='ahorro')||D.config.ejes.find(x=>/ahorro/i.test(x.nombre))||(D.config.ejesApagados||[]).find(x=>x.id==='ahorro'); return e?e.id:'ahorro'; }
 function ahorroAcumulado(){ const id=ejeAhorroId(); return Math.round(D.movs.filter(x=>x.tipo==='gasto'&&x.eje===id).reduce((s,x)=>s+x.monto,0) - D.movs.reduce((s,x)=>s+(x.tipo==='gasto'?(x.conAhorro||0):0),0) + (D.ajusteAhorro||0)); }
+function esGuardar(e){ return !!e&&(e.id==='programados'||e.id===ejeAhorroId()||e.guardar===true); }
+function esGuardarPropio(e){ return !!e&&e.guardar===true&&e.id!=='programados'&&e.id!==ejeAhorroId(); }
+function rawGuardado(id){ return D.movs.filter(x=>x.tipo==='gasto'&&x.eje===id).reduce((s,x)=>s+(x.guarda?x.monto:0)-(x.deGuardado||0),0); }
+function guardadoEje(id){ const e=ejeById(id)||(D.config.ejesApagados||[]).find(x=>x.id===id); return Math.round(rawGuardado(id)+((e&&e.guardadoIni)||0)); }
+function guardadoPropios(){ return D.config.ejes.filter(esGuardarPropio).reduce((s,e)=>s+guardadoEje(e.id),0); }
+function deGuardadoMes(m){ return D.movs.filter(x=>x.tipo==='gasto'&&mesDe(x.fecha)===m).reduce((s,x)=>s+(x.deGuardado||0),0); }
+function mesIncompleto(m){ const c=(D.cuadres||{})[m]; return !!(c&&c.falta>0); }
+function fechaEnMes(m){ const h=hoyISO(); if(mesDe(h)===m) return h; const f=rangoCiclo(m).fin; return f<h?f:h; }
+function prepararGuardar(e){ const P=mesDe(hoyISO()); e.offset0=Math.max(0,Math.round(gastoEje(P,e.id))); e.guardar=true; e.guardarDesde=P; e.saltos=[]; e.guardaHecho=[]; e.guardadoIni=-Math.round(rawGuardado(e.id)); }
+function prepararGastar(e){ const P=mesDe(hoyISO()), acc=esGuardarPropio(ejeById(e.id))?guardadoEje(e.id):0; D.movs=D.movs.filter(x=>x.auto!=='guarda:'+e.id+':'+P); e.guardar=false; delete e.guardarDesde; if(acc>0){ D.ajusteAhorro=(D.ajusteAhorro||0)+acc; } return acc; }
+function ponerTipoEje(id,g){ const e=D.config.ejes.find(x=>x.id===id); if(!e) return;
+  if(g){ prepararGuardar(e); pactar(`${e.nombre} es para ir juntando dinero: lo pactado se acumula cada mes desde ${nombreMes(e.guardarDesde)}.`); }
+  else { const acc=prepararGastar(e); pactar(`${e.nombre} es para gastar cada mes.${acc>0?` Sus ${fmt(acc)} guardados pasaron a mi ahorro.`:''}`); }
+  confBorrador=null; guardar(); render(); toast(g?`${e.nombre}: para ir juntando dinero`:`${e.nombre}: para gastar cada mes`); }
+function actualizarGuardados(){
+  const hoy=hoyISO(), P=mesDe(hoy); let cambio=false;
+  for(const e of D.config.ejes.filter(esGuardarPropio)){
+    if(!e.guardarDesde){ prepararGuardar(e); cambio=true; }
+    const meta=m=>Math.max(0,Math.round(presupuesto(m,e.id)-(m===e.guardarDesde?(e.offset0||0):0)));
+    for(let m=e.guardarDesde; m<=P; m=sumarMes(m,1)){
+      if((e.saltos||[]).includes(m)) continue;
+      const k='guarda:'+e.id+':'+m, mv=D.movs.find(x=>x.auto===k);
+      if(!mv){ if(!(e.guardaHecho||[]).includes(m)){ const v=meta(m); if(v>0) D.movs.push({id:uid(),fecha:m<P?fechaEnMes(m):inicioMesActual(hoy),tipo:'gasto',monto:v,eje:e.id,nota:'Dinero guardado en '+e.nombre,imprevisto:false,auto:k,guarda:true}); e.guardaHecho=(e.guardaHecho||[]).concat([m]); cambio=true; } }
+      else if(m===P&&!mv.parcial){ const v=meta(m); if(v!==mv.monto){ mv.monto=v; cambio=true; } }
+    }
+  }
+  if(cambio) guardar();
+}
 function programadoAcumulado(){ return (D.programados||[]).filter(g=>g.activo).reduce((s,g)=>s+(g.apartado||0),0); }
 function pasarSobranteColchon(){
   const hoy=hoyISO(), P=mesDe(hoy), pv=sumarMes(P,-1); D.colchonPasado=D.colchonPasado||{};
@@ -659,7 +688,7 @@ function pasarSobranteExtras(){
     pactar(`Me sobraron ${fmt(sob)} del ingreso extra de ${nombreMes(pv)} y pasaron a mi ahorro.`); }
   guardar();
 }
-/* fugas de plata: cada 2 meses, solo informa */
+/* fugas de dinero: cada 2 meses, solo informa */
 const FAMILIAS_FUGA=[
   {n:'Comida en la calle',min:6,tope:50000,w:['comida en la calle','comida de la calle','comida callejera','calle','pastel','empanada','hamburguesa','perro caliente','perrito','salchipapa','papita','papas fritas','dulce','helado','gaseosa','mecato','chocolatina','galleta','pandebono','bunuelo','arepa','pizza','chuzo','tinto','cafe','postre','golosina','snack','refresco','jugo','granizado','obleas','almojabana']},
   {n:'Domicilios',min:4,tope:80000,w:['domicilio','rappi','didi food','ifood','uber eats']},
@@ -685,7 +714,7 @@ function fugas(P){
     (grupos[f.n]=grupos[f.n]||{f,n:0,t:0}); grupos[f.n].n++; grupos[f.n].t+=x.monto; });
   const top=Object.values(grupos).filter(g=>g.n>=g.f.min&&g.t>=30000).sort((a,b)=>b.t-a.t).slice(0,3);
   if(!top.length) return null;
-  return {c:'ok',t:`<b>Fugas de plata</b> (${nombreMes(m1).split(' ')[0]} y ${nombreMes(m2).split(' ')[0]})`+top.map(g=>`<div style="margin-top:6px">${g.f.n}: ${fmt(g.t)} · ${g.n} ${g.n===1?'vez':'veces'} → <b>${fmt(g.t*6)} al año</b></div>`).join(''),ac:[['Cerrar',()=>{ D.fugasVistas[P]=true; guardar(); render(); }]]};
+  return {c:'ok',t:`<b>Fugas de dinero</b> (${nombreMes(m1).split(' ')[0]} y ${nombreMes(m2).split(' ')[0]})`+top.map(g=>`<div style="margin-top:6px">${g.f.n}: ${fmt(g.t)} · ${g.n} ${g.n===1?'vez':'veces'} → <b>${fmt(g.t*6)} al año</b></div>`).join(''),ac:[['Cerrar',()=>{ D.fugasVistas[P]=true; guardar(); render(); }]]};
 }
 function colchonRestante(m){ return colchonMes(m) + ajusteEje(m,'_colchon'); }
 
@@ -732,7 +761,7 @@ function detectarEje(t){
 function interpretar(texto){
   let t=texto||'';
   const imprevisto=/imprevist/.test(norm(t));
-  const conAhorro=/(con|del|de mi) ahorro|efectivo guardado|plata guardada/.test(norm(t));
+  const conAhorro=/(con|del|de mi) ahorro|efectivo guardado|plata guardada|dinero guardado/.test(norm(t));
   const esIngreso=/^\s*(ingreso|me pagaron|recibi|entraron|venta|vendi)\b/.test(norm(t));
   const {monto,resto}=extraerMonto(t);
   let nota=resto.replace(/\bimprevistos?\b/g,'').replace(/(con|del|de mi) ahorros?|efectivo guardado|plata guardada/g,' ').replace(/\b(ingreso|me pagaron|recibi|entraron|pesos|de|en|por|el|la|los|las|un|una|unos|unas|gaste|gastamos|pague|pagamos|compre|compramos|acabo|acabe|me|mi|mis|tome|saque|hice|anotar|gasto|y|con|del|al)\b/g,' ').replace(/[^a-z0-9ñ ]/g,' ').replace(/\s+/g,' ').trim();
@@ -778,7 +807,7 @@ function modalCambioIngreso(viejo,nuevo,alFinal,cancelar){
   const fila=(e,ideal)=>`<div class="fila" style="justify-content:space-between"><span><span class="dot" style="background:${e.color}"></span> ${esc(e.nombre)}</span><span class="small">${fmt(Math.round(e.ideal/100*viejo))} → <b style="color:var(--ink)">${fmt(Math.round(ideal/100*nuevo))}</b></span></div>`;
   abrirModal(`<h3>Tu ${tipoIng()==='variable'?'ingreso tentativo':'salario'} pasa de ${fmt(viejo)} a ${fmt(nuevo)}</h3><p class="small">¿Cómo quieres tus ejes?</p>
     <label class="check"><input type="radio" name="ciModo" value="pct" checked> <span><b>Mantener los porcentajes</b><br><span class="small">Cada eje ${sube?'sube':'baja'} en proporción.</span></span></label>
-    <label class="check"><input type="radio" name="ciModo" value="pesos"> <span><b>Mantener los pesos</b><br><span class="small">Cada eje queda con la misma plata, y ${sube?`los ${fmt(dif)} nuevos van a`:`los ${fmt(dif)} que faltan salen de`}:</span></span></label>
+    <label class="check"><input type="radio" name="ciModo" value="pesos"> <span><b>Mantener los pesos</b><br><span class="small">Cada eje queda con la mismo dinero, y ${sube?`los ${fmt(dif)} nuevos van a`:`los ${fmt(dif)} que faltan salen de`}:</span></span></label>
     <select id="ciDest" style="margin-top:6px">${ejes.map(e=>`<option value="${e.id}" ${e.id===ah.id?'selected':''}>${esc(e.nombre)}</option>`).join('')}</select>
     <div id="ciPrev" style="margin-top:12px"></div><p class="small" id="ciErr" style="color:var(--bad)"></p>
     <button class="btn pri full" id="ciOk">Confirmar</button><button class="btn full" id="ciNo">Cancelar</button>`);
@@ -966,73 +995,98 @@ function renderProgramados(){
   box.querySelectorAll('[data-pagarprog]').forEach(b=>b.onclick=()=>modalPagarProg(G(b.dataset.pagarprog)));
   box.querySelectorAll('[data-editprog]').forEach(b=>b.onclick=()=>modalProgramado(G(b.dataset.editprog)));
   box.querySelectorAll('[data-deshprog]').forEach(b=>b.onclick=()=>{ if(confirm('¿Deshacer el último pago? Vuelven la fecha, el valor y el dinero guardado de antes.')) deshacerPagoProg(G(b.dataset.deshprog)); });
-  box.querySelectorAll('[data-noaparte]').forEach(b=>b.onclick=()=>{ const g=G(b.dataset.noaparte), mv=D.movs.find(x=>x.auto==='prog:'+g.id&&mesDe(x.fecha)===P); if(!mv) return;
-    D.movs=D.movs.filter(x=>x!==mv); g.apartado=Math.max(0,g.apartado-mv.monto); g.saltos=(g.saltos||[]).concat([P]); guardar(); render(); toast('Listo: este mes no se apartó'); });
+  box.querySelectorAll('[data-noaparte]').forEach(b=>b.onclick=()=>noGuarde('prog',b.dataset.noaparte));
 }
 $('btnAddProg').onclick=()=>modalProgramado(null);
 
 /* ---------- cuadrar con el banco ---------- */
-function modalCuadre(m){
-  D.cuadres=D.cuadres||{};
-  const prev=D.cuadres[sumarMes(m,-1)], ya=D.cuadres[m];
-  const tarde=tipoIng()!=='variable' && sumarMes(m,1)===mesDe(hoyISO()), sig=sumarMes(m,1);
-  const disp=disponibleMes(m)+(tarde?disponibleMes(sig):0);
-  abrirModal(`<h3>Cuadrar ${nombreMes(m)} con el banco</h3>
-    <p class="small">Comparo lo que tienes en la cuenta con lo que anotaste. Si falta plata, es porque hubo gastos sin anotar.${tipoIng()==='variable'?'':tarde?` Ya llegó el sueldo: escribe lo que tienes hoy, con el sueldo incluido; yo descuento lo de ${nombreMes(sig).split(' ')[0]}.`:' Hazlo antes de que llegue el sueldo.'}</p>
-    <label for="cqIni">¿Cuánto tenías en la cuenta al empezar el mes${tipoIng()==='variable'?'':', antes de que llegara el sueldo'}?</label><input id="cqIni" inputmode="numeric" value="${ya?ya.inicio.toLocaleString('es-CO'):prev?prev.real.toLocaleString('es-CO'):''}" placeholder="$ 0">
-    <label for="cqReal">¿Cuánto tienes hoy en la cuenta, sin contar bolsillos?</label><input id="cqReal" inputmode="numeric" placeholder="$ 0">
-    <p class="small" style="margin-top:4px">Si sacaste efectivo, cuéntalo como gastado.</p>
-    <div id="cqRes"></div>
-    <label for="cqGua">¿Cuánto tienes guardado en bolsillos u otros ahorros? (opcional)</label><input id="cqGua" inputmode="numeric" placeholder="$ 0">
-    <div id="cqGuaRes"></div><p class="small" id="cqErr" style="color:var(--bad)"></p>
-    <button class="btn pri full" id="cqOk">Cuadrar</button><button class="btn full" id="cqNo">Cancelar</button>`);
-  ['cqIni','cqReal','cqGua'].forEach(id=>$(id).addEventListener('input',()=>{ const n=numDe($(id).value); $(id).value=n?n.toLocaleString('es-CO'):''; calc(); calcGua(); }));
-  const debe=()=>ahorroAcumulado()+programadoAcumulado();
-  const calcGua=()=>{ if(!$('cqGua').value){ $('cqGuaRes').innerHTML=''; return; } const g=numDe($('cqGua').value), dg=g-debe(), pg=programadoAcumulado();
-    const det=`Deberías tener ${fmt(debe())} (ahorro ${fmt(ahorroAcumulado())}${pg?` + programados ${fmt(pg)}`:''}) y tienes ${fmt(g)}.`;
-    $('cqGuaRes').innerHTML=Math.abs(dg)<1000?`<div class="aviso ok" style="margin-top:8px">${det} <b>¡Cuadra!</b></div>`:`<div class="aviso ${dg<0?'warn':'ok'}" style="margin-top:8px">${det} ${dg<0?`Faltan <b>${fmt(-dg)}</b>: salió plata de lo guardado sin anotarlo.`:`Tienes <b>${fmt(dg)}</b> de más.`}
-      <label class="check"><input type="radio" name="cqGM" value="ajustar" checked> <span>Ajustar mi ahorro a lo que de verdad tengo</span></label>
-      <label class="check"><input type="radio" name="cqGM" value="nada"> <span>Lo reviso yo</span></label></div>`; };
-  const ejes=D.config.ejes.filter(e=>e.id!=='programados');
-  let dif=0;
-  const calc=()=>{ const ini=numDe($('cqIni').value), real=numDe($('cqReal').value); if(!$('cqReal').value){ $('cqRes').innerHTML=''; return; }
-    const esperado=ini+disp; dif=esperado-real;
-    if(Math.abs(dif)<1000){ $('cqRes').innerHTML=`<div class="aviso ok" style="margin-top:10px">Según lo anotado deberías tener ${fmt(esperado)}, y tienes ${fmt(real)}. <b>¡Cuadra!</b></div>`; return; }
-    if(dif>0) $('cqRes').innerHTML=`<div class="aviso warn" style="margin-top:10px">Según lo anotado deberías tener ${fmt(esperado)}, pero tienes ${fmt(real)}. Faltan <b>${fmt(dif)}</b>: gastos que no anotaste. ¿Dónde los ponemos?
-      <label class="check"><input type="radio" name="cqModo" value="sobra" checked> <span>Repartirlos en los ejes donde quedó plata sin usar, menos Ahorro (recomendado)</span></label>
-      <label class="check"><input type="radio" name="cqModo" value="uno"> <span>Todo en un eje:</span></label>
-      <select id="cqEje" style="margin-top:6px">${ejes.map(e=>`<option value="${e.id}">${esc(e.nombre)}</option>`).join('')}</select></div>`;
-    else $('cqRes').innerHTML=`<div class="aviso ok" style="margin-top:10px">Según lo anotado deberías tener ${fmt(esperado)}, y tienes ${fmt(real)}: <b>${fmt(-dif)} de más</b>. ¿Te entró plata que no anotaste, o anotaste algún gasto dos veces?
-      <label class="check"><input type="radio" name="cqModo" value="ingreso" checked> <span>Anotarlo como ingreso sin anotar</span></label>
-      <label class="check"><input type="radio" name="cqModo" value="nada"> <span>Lo reviso yo en Movimientos</span></label></div>`; };
-  $('cqNo').onclick=cerrarModal;
-  $('cqOk').onclick=()=>{
-    const ini=numDe($('cqIni').value), real=numDe($('cqReal').value);
-    if(!$('cqReal').value){ $('cqErr').textContent='Escribe cuánto tienes hoy en la cuenta.'; return; }
-    calc(); const hoy=hoyISO(), fecha=mesDe(hoy)===m?hoy:(D.movs.filter(x=>mesDe(x.fecha)===m).map(x=>x.fecha).sort().pop()||hoy);
-    const modo=(document.querySelector('input[name=cqModo]:checked')||{}).value;
-    let msg='¡Tu mes cuadra con el banco!';
-    if(Math.abs(dif)>=1000){
-      if(dif>0){
-        let partes=[];
-        if(modo==='uno') partes=[[$('cqEje').value,dif]];
-        else { const libres=ejes.filter(e=>e.id!=='ahorro'&&!/ahorro/i.test(e.nombre)).map(e=>[e.id,Math.max(0,presupuesto(m,e.id)-gastoEje(m,e.id))]).filter(x=>x[1]>0), tot=libres.reduce((a,x)=>a+x[1],0);
-          if(!tot) partes=[[ejes[0].id,dif]]; else { let us=0; libres.forEach((x,i)=>{ const v=i===libres.length-1?dif-us:Math.round(dif*x[1]/tot); us+=v; if(v>0) partes.push([x[0],v]); }); } }
-        partes.forEach(([eje,v])=>D.movs.push({id:uid(),fecha,tipo:'gasto',monto:v,eje,nota:'Gastos sin anotar (cuadre)',imprevisto:false,cuadre:true}));
-        msg=`Anoté ${fmt(dif)} de gastos sin anotar: `+partes.map(([e,v])=>`${(ejeById(e)||{}).nombre} ${fmt(v)}`).join(', ')+'.';
-      } else if(modo==='ingreso'){ D.movs.push({id:uid(),fecha,tipo:'ingreso',monto:-dif,eje:null,nota:'Ingreso sin anotar (cuadre)',imprevisto:false,cuadre:true,destino:'disponible'}); msg=`Anoté ${fmt(-dif)} como ingreso sin anotar.`; }
-      else msg='Listo: revisa Movimientos para encontrar la diferencia.';
-    }
-    if($('cqGua').value){ const g=numDe($('cqGua').value), dg=g-debe(), gm=(document.querySelector('input[name=cqGM]:checked')||{}).value;
-      if(Math.abs(dg)>=1000&&gm==='ajustar'){ D.ajusteAhorro=(D.ajusteAhorro||0)+dg; msg+=` Ajusté tu ahorro ${dg<0?'a la baja':'al alza'} en ${fmt(Math.abs(dg))}.`; }
-      else if(Math.abs(dg)<1000) msg+=' Lo guardado también cuadra.'; }
-    D.cuadres[m]={inicio:ini,real,dif:Math.round(dif),fecha:hoy};
-    pactar(`Cuadré ${nombreMes(m)} con el banco. ${msg}`);
-    guardar(); cerrarModal(); render(); toast(msg);
-  };
-  calc();
+function deberiaTener(){
+  const P=mesDe(hoyISO()), libre=Math.round(disponibleMes(P)), ah=ahorroAcumulado(), pg=programadoAcumulado();
+  const prop=D.config.ejes.filter(esGuardarPropio).map(e=>[e.nombre,guardadoEje(e.id)]);
+  const partes=[['Libre de este mes',libre],[(D.config.ejes.find(e=>e.id===ejeAhorroId())||{nombre:'Ahorro'}).nombre,ah]].concat(pg?[['Gastos programados',pg]]:[]).concat(prop);
+  return {P,partes,total:partes.reduce((a,x)=>a+x[1],0)};
 }
-$('btnCuadre').onclick=()=>modalCuadre(mesVista);
+function modalCuadre(){
+  D.cuadres=D.cuadres||{};
+  const {P,partes,total}=deberiaTener(), hoy=hoyISO();
+  const ejes=D.config.ejes.filter(e=>!esGuardar(e));
+  abrirModal(`<h3>¿Cuánto debería tener?</h3>
+    <p class="small" style="margin-bottom:4px">Según lo que anotaste, deberías tener</p><div style="font-size:26px;font-weight:600;margin-bottom:6px">${fmt(total)}</div>
+    ${partes.map(([n,v])=>`<div class="fila" style="justify-content:space-between;margin-top:2px"><span class="small">${esc(n)}</span><span class="small" style="text-align:right;color:${v<0?'var(--bad)':'var(--ink)'}">${fmt(v)}</span></div>`).join('')}
+    <p class="small" style="margin-top:10px">Revisa si lo tienes entre tu cuenta, tus bolsillos y el efectivo. Si te falta dinero, es porque hay gastos sin anotar: repasa eje por eje.</p>
+    ${ejes.map(e=>`<div class="fila" style="align-items:center;margin-top:4px"><span style="flex:1" class="small"><span class="dot" style="background:${e.color}"></span> ${esc(e.nombre)}: anotaste ${fmt(gastoEje(P,e.id))}</span><button class="btn peq" data-dtan="${e.id}" style="flex:0 0 auto">Anotar</button></div>`).join('')}
+    <p style="margin:14px 0 6px"><b>¿Lo tienes?</b></p>
+    <button class="btn pri full" id="dtSi">Sí, lo tengo</button><button class="btn full" id="dtNo">No, me falta</button>
+    <div id="dtBox" style="display:none;margin-top:8px"><label for="dtReal">¿Cuánto tienes de verdad, sumando cuenta, bolsillos y efectivo?</label><input id="dtReal" inputmode="numeric" placeholder="$ 0"><button class="btn pri full" id="dtOk">Seguir</button></div>
+    <p class="small" id="dtErr" style="color:var(--bad)"></p>
+    <button class="btn full" id="dtCerrar">Cerrar</button>`);
+  document.querySelectorAll('[data-dtan]').forEach(b=>b.onclick=()=>{ cerrarModal(); ir('anotar'); $('fEje').value=b.dataset.dtan; });
+  $('dtCerrar').onclick=cerrarModal;
+  $('dtSi').onclick=()=>{ D.cuadres[P]={ok:true,fecha:hoy}; pactar(`Revisé ${nombreMes(P)}: tengo lo que debería tener (${fmt(total)}).`); guardar(); cerrarModal(); render(); toast('¡Bien! Tu dinero cuadra con lo anotado'); };
+  $('dtNo').onclick=()=>{ $('dtBox').style.display='block'; $('dtReal').focus(); };
+  $('dtReal').oninput=()=>{ const n=numDe($('dtReal').value); $('dtReal').value=n?n.toLocaleString('es-CO'):''; };
+  $('dtOk').onclick=()=>{ if(!$('dtReal').value){ $('dtErr').textContent='Escribe cuánto tienes de verdad.'; return; }
+    const real=numDe($('dtReal').value), falta=Math.round(total-real);
+    if(falta<1000){ D.cuadres[P]={ok:true,fecha:hoy}; guardar(); cerrarModal(); render(); toast(falta<=-1000?`Tienes ${fmt(-falta)} más de lo anotado: puede ser dinero de meses pasados o un ingreso sin anotar`:'Entonces sí lo tienes: cuadra'); return; }
+    D.cuadres[P]={falta,fecha:hoy}; pactar(`Revisé ${nombreMes(P)}: debería tener ${fmt(total)} y tengo ${fmt(real)}. Faltan ${fmt(falta)}.`); guardar();
+    resolverDinero({monto:falta,mes:P,titulo:`La app dice ${fmt(total)} y tú tienes ${fmt(real)}`,onCambio:f=>{ D.cuadres[P].falta=f; }}); };
+}
+/* dinero que falta: se resuelve paso a paso hasta que no falte nada */
+function resolverDinero(o){
+  let falta=Math.round(o.monto);
+  const ejes=D.config.ejes.filter(e=>!esGuardar(e)), fecha=o.fecha||fechaEnMes(o.mes);
+  const pintar=abrir=>{
+    if(falta<=0){ guardar(); cerrarModal(); render(); toast(o.fin||'Listo: ya no falta nada'); if(o.alTerminar) o.alTerminar(); return; }
+    const v0=falta.toLocaleString('es-CO');
+    abrirModal(`<h3>Faltan ${fmt(falta)}</h3><p class="small">${o.titulo}. ¿Qué pasó con ese dinero?</p>
+      ${o.guardable?`<button class="opcion" id="rdGua">Los guardé<small>Vuelven a sumar en lo guardado</small></button>
+      <div id="rdGuaBox" style="display:none;margin-bottom:8px"><label for="rdGuaV">¿Cuánto guardaste?</label><input id="rdGuaV" inputmode="numeric" value="${v0}"><button class="btn pri full" id="rdGuaOk">Listo</button></div>`:''}
+      <button class="opcion" id="rdMe">Me acuerdo en qué se fue<small>Lo anotas en su eje</small></button>
+      <div id="rdMeBox" style="display:none;margin-bottom:8px"><label for="rdEje">Eje</label><select id="rdEje">${ejes.map(e=>`<option value="${e.id}">${esc(e.nombre)}</option>`).join('')}</select>
+        <label for="rdV">Valor</label><input id="rdV" inputmode="numeric" value="${v0}"><label for="rdN">¿En qué?</label><input id="rdN" placeholder="Ej. mercado, salida con amigos"><button class="btn pri full" id="rdMeOk">Anotar</button></div>
+      <button class="opcion" id="rdNs">No sé en qué se fue<small>Los ${fmt(falta)} quedan anotados como “Dinero que no sé en qué se fue”, sin eje</small></button>
+      <p class="small" id="rdErr" style="color:var(--bad)"></p>
+      <button class="btn full" id="rdLuego">Lo reviso después</button>`);
+    ['rdGuaV','rdV'].forEach(id=>{ if($(id)) $(id).oninput=()=>{ const n=numDe($(id).value); $(id).value=n?n.toLocaleString('es-CO'):''; }; });
+    const paso=v=>{ falta=Math.max(0,falta-v); if(o.onCambio) o.onCambio(falta); guardar(); pintar(); };
+    if($('rdGua')) $('rdGua').onclick=()=>{ $('rdGuaBox').style.display='block'; $('rdMeBox').style.display='none'; };
+    if($('rdGuaOk')) $('rdGuaOk').onclick=()=>{ const v=Math.min(falta,numDe($('rdGuaV').value)); if(!v){ $('rdErr').textContent='Escribe cuánto guardaste.'; return; } o.guardable(v); paso(v); };
+    $('rdMe').onclick=()=>{ $('rdMeBox').style.display='block'; if($('rdGuaBox')) $('rdGuaBox').style.display='none'; $('rdN').focus(); };
+    $('rdMeOk').onclick=()=>{ const v=Math.min(falta,numDe($('rdV').value)), n=$('rdN').value.trim(); if(!v||!n){ $('rdErr').textContent='Escribe el valor y en qué se fue.'; return; }
+      D.movs.push({id:uid(),fecha,tipo:'gasto',monto:v,eje:$('rdEje').value,nota:n.charAt(0).toUpperCase()+n.slice(1),imprevisto:false}); paso(v); };
+    $('rdNs').onclick=()=>{ D.movs.push({id:uid(),fecha,tipo:'gasto',monto:falta,eje:null,perdido:true,nota:'Dinero que no sé en qué se fue',imprevisto:false}); pactar(`${fmt(falta)} se me fueron sin saber en qué (${nombreMes(o.mes)}).`); paso(falta); };
+    $('rdLuego').onclick=()=>{ cerrarModal(); render(); };
+    if(abrir==='me') $('rdMe').click();
+  };
+  pintar(o.abrir);
+}
+/* no guardé dinero este mes (gastos programados y ejes de guardar) */
+function noGuarde(tipo,id){
+  const P=mesDe(hoyISO()), g=tipo==='prog'?(D.programados||[]).find(x=>x.id===id):null, e=tipo==='prog'?null:ejeById(id);
+  const nombre=g?g.nombre:e.nombre, mv=D.movs.find(x=>g?(x.auto==='prog:'+g.id&&mesDe(x.fecha)===P):x.auto==='guarda:'+id+':'+P); if(!mv) return;
+  const monto=mv.monto;
+  const quitar=()=>{ D.movs=D.movs.filter(x=>x!==mv); if(g){ g.apartado=Math.max(0,g.apartado-monto); g.saltos=(g.saltos||[]).concat([P]); } else e.saltos=(e.saltos||[]).concat([P]); };
+  abrirModal(`<h3>No guardaste dinero para ${esc(nombre)}</h3><p class="small">Los <b>${fmt(monto)}</b> de ${esc(nombre)} quedan libres este mes. Si los gastaste, anota en qué. Si todavía los tienes, aún puedes guardarlos.</p>
+    <button class="opcion" id="ngAn">Anotar en qué se fue</button>
+    <button class="opcion" id="ngDes">Los guardo después<small>Te lo recuerdo antes de que se acabe el mes</small></button>
+    <button class="opcion" id="ngOk">Entendido<small>Quedan libres este mes</small></button>
+    <button class="btn full" id="ngNo">Cancelar</button>`);
+  $('ngNo').onclick=cerrarModal;
+  $('ngOk').onclick=()=>{ quitar(); pactar(`En ${nombreMes(P)} no guardé los ${fmt(monto)} de ${nombre}: quedaron libres.`); guardar(); cerrarModal(); render(); toast('Listo: quedan libres este mes'); };
+  $('ngDes').onclick=()=>{ quitar(); D.pendGuardar=(D.pendGuardar||[]).concat([{id:uid(),tipo,ref:id,mes:P,monto,nombre}]); pactar(`Quedé de guardar después los ${fmt(monto)} de ${nombre}.`); guardar(); cerrarModal(); render(); toast('Te lo recuerdo antes de que se acabe el mes'); };
+  $('ngAn').onclick=()=>{ quitar(); pactar(`En ${nombreMes(P)} no guardé los ${fmt(monto)} de ${nombre}.`); guardar(); resolverDinero({monto,mes:P,titulo:`Los ${fmt(monto)} de ${esc(nombre)} no se guardaron`}); };
+}
+function reponerGuardado(p,v,fe){
+  const f=fe||fechaEnMes(p.mes);
+  if(p.tipo==='prog'){ const g=(D.programados||[]).find(x=>x.id===p.ref); if(!g) return; D.movs.push({id:uid(),fecha:f,tipo:'gasto',monto:v,eje:'programados',nota:'Dinero guardado para '+g.nombre,imprevisto:false,auto:'prog:'+g.id}); g.apartado+=v; if(v>=p.monto) g.saltos=(g.saltos||[]).filter(x=>x!==p.mes); }
+  else { const e=ejeById(p.ref); if(!e) return; D.movs.push({id:uid(),fecha:f,tipo:'gasto',monto:v,eje:e.id,nota:'Dinero guardado en '+e.nombre,imprevisto:false,auto:'guarda:'+e.id+':'+p.mes,guarda:true,parcial:true}); }
+  pactar(`Guardé ${fmt(v)} para ${p.nombre}.`);
+}
+function resolverPend(p,abrir,alTerminar,fe){
+  resolverDinero({monto:p.monto,mes:p.mes,abrir,fecha:fe,titulo:`${p.mes<mesDe(hoyISO())?'En '+nombreMes(p.mes):'Este mes'} no guardaste ${fmt(p.monto)} para ${esc(p.nombre)}`,
+    guardable:v=>reponerGuardado(p,v,fe), onCambio:f=>{ p.monto=f; if(f<=0) D.pendGuardar=(D.pendGuardar||[]).filter(x=>x!==p); }, alTerminar});
+}
+$('btnCuadre').onclick=()=>modalCuadre();
 
 /* ---------- registrar ---------- */
 function preguntarDestino(mov){
@@ -1049,7 +1103,7 @@ function preguntarDestino(mov){
   document.querySelectorAll('[data-dest]').forEach(b=>b.onclick=()=>{
     const d=b.dataset.dest; mov.destino=d;
     if(d==='deuda'){ registrarPago(deudas[0],Math.min(mov.monto,deudas[0].saldo),'extra',mov.fecha); toast(`Abonado a ${deudas[0].nombre}`); }
-    else if(d==='ahorro'||d==='proyecto'){ const e=d==='ahorro'?ah:pr; D.movs.push({id:uid(),fecha:mov.fecha,tipo:'gasto',monto:mov.monto,eje:e.id,nota:'De '+(mov.nota||'ingreso extra'),imprevisto:false,desdeIngreso:mov.id}); toast(`Enviado a ${e.nombre}`); }
+    else if(d==='ahorro'||d==='proyecto'){ const e=d==='ahorro'?ah:pr; D.movs.push({id:uid(),fecha:mov.fecha,tipo:'gasto',monto:mov.monto,eje:e.id,nota:'De '+(mov.nota||'ingreso extra'),imprevisto:false,desdeIngreso:mov.id,...(esGuardarPropio(e)?{guarda:true}:{})}); toast(`Enviado a ${e.nombre}`); }
     else if(d==='eje'){ const ej=$('destEje').value, e=ejeById(ej); mov.destino='eje:'+ej; D.ajustes.push({mes:mesDe(mov.fecha),eje:ej,delta:mov.monto,extra:true,mov:mov.id}); pactar(`Los ${fmt(mov.monto)} de “${mov.nota||'ingreso extra'}” son para gastar en ${e.nombre} este mes.`); toast(`${e.nombre} tiene ${fmt(mov.monto)} más este mes`); }
     else toast('Sumado al disponible del mes');
     guardar(); cerrarModal(); render();
@@ -1057,17 +1111,34 @@ function preguntarDestino(mov){
 }
 function registrar(mov, hablar){
   if(mov.conAhorro===true) mov.conAhorro=mov.monto; else if(!mov.conAhorro) delete mov.conAhorro;
+  const eg=mov.tipo==='gasto'&&!mov.guarda&&!mov.auto&&esGuardarPropio(ejeById(mov.eje));
+  let resto=0;
+  if(eg){ const acc=Math.max(0,guardadoEje(mov.eje)), base=mov.monto-(mov.conAhorro||0), d=Math.min(base,acc); if(d>0) mov.deGuardado=d; resto=base-Math.max(0,d); }
   mov.id=uid(); D.movs.push(mov); guardar();
+  if(eg&&resto>0) setTimeout(()=>preguntarRestoGuardado(mov,resto),350);
   if(mov.tipo==='ingreso'&&tipoIng()==='fijo'&&!mov.destino&&D.config.ingresoMensual) setTimeout(()=>preguntarDestino(mov),300);
   const e=ejeById(mov.eje);
   const msg = mov.tipo==='ingreso' ? `Anotado: ingreso de ${fmt(mov.monto)}.` : `Anotado: ${mov.nota||'gasto'}, ${fmt(mov.monto)} en ${e?e.nombre:'sin eje'}.`;
-  const extra = mov.tipo==='gasto' ? revisarDespuesDeGasto(mov) : '';
+  const extra = eg ? (mov.deGuardado?`${fmt(mov.deGuardado)} salieron de lo guardado. Te quedan ${fmt(Math.max(0,guardadoEje(mov.eje)))} guardados en ${e.nombre}.`:`No tenías dinero guardado en ${e.nombre}.`) : mov.tipo==='gasto' ? revisarDespuesDeGasto(mov) : '';
   const todo = msg + (extra?' '+extra:'');
   if(!$('v-anotar').classList.contains('act')) toast(todo);
   if(hablar) decir(todo);
   render();
   if(mov.tipo==='gasto') revisarRojo(mov);
   return todo;
+}
+function preguntarRestoGuardado(mov,resto){
+  if($('modalFondo').classList.contains('act')) return;
+  const e=ejeById(mov.eje), m=mesDe(mov.fecha), ah=D.config.ejes.find(x=>x.id===ejeAhorroId());
+  const otros=D.config.ejes.filter(x=>!esGuardar(x)).map(x=>({x,q:Math.max(0,Math.round(presupuesto(m,x.id)-gastoEje(m,x.id)))}));
+  abrirModal(`<h3>Te faltan ${fmt(resto)}</h3><p class="small">“${esc(mov.nota||'Esta compra')}” costó ${fmt(mov.monto)} y en ${esc(e.nombre)} tenías ${fmt(mov.deGuardado||0)} guardados. ¿De dónde salen los ${fmt(resto)} que faltan?</p>
+    ${otros.map(o=>`<button class="opcion" data-rg="${o.x.id}">De ${esc(o.x.nombre)}<small>Te quedan ${fmt(o.q)} este mes</small></button>`).join('')}
+    ${ah?`<button class="opcion" data-rg="_ahorro">De ${esc(ah.nombre)}<small>Llevas ${fmt(ahorroAcumulado())} ahorrados</small></button>`:''}
+    <button class="opcion" data-rg="_mismo">Del dinero de ${esc(e.nombre)} de este mes<small>Cuenta como gasto de este mes en ${esc(e.nombre)}</small></button>`);
+  document.querySelectorAll('[data-rg]').forEach(b=>b.onclick=()=>{ const d=b.dataset.rg;
+    if(d==='_ahorro'){ mov.conAhorro=(mov.conAhorro||0)+resto; pactar(`Pagué ${fmt(resto)} de “${mov.nota||'una compra'}” con mi ahorro, porque en ${e.nombre} no alcanzaba lo guardado.`); }
+    else if(d!=='_mismo'){ const o=ejeById(d); mov.monto-=resto; D.movs.push({id:uid(),fecha:mov.fecha,tipo:'gasto',monto:resto,eje:d,nota:(mov.nota||'Compra')+' (lo que faltó de '+e.nombre+')',imprevisto:false}); pactar(`Los ${fmt(resto)} que faltaron para “${mov.nota||'una compra'}” salieron de ${o.nombre}.`); }
+    guardar(); cerrarModal(); render(); toast('Listo'); });
 }
 let rojoEnCola=null;
 function revisarRojo(mov){
@@ -1076,11 +1147,11 @@ function revisarRojo(mov){
   if($('modalFondo').classList.contains('act')){ rojoEnCola=mov; return; }
   const falta=-disp, cubrible=Math.min(falta, mov.monto-(mov.conAhorro||0));
   abrirModal(`<h3>Quedas en ${fmt(disp)}</h3>
-    <p class="small">Con “${esc(mov.nota||'este gasto')}” lo gastado en ${nombreMes(m)} supera lo que entró. Antes de sugerir recortes: ¿de dónde salió la plata?</p>
+    <p class="small">Con “${esc(mov.nota||'este gasto')}” lo gastado en ${nombreMes(m)} supera lo que entró. Antes de sugerir recortes: ¿de dónde salió el dinero?</p>
     <button class="opcion" id="rjIng">Un ingreso que no anoté<small>Lo agregas como ingreso del mes</small></button>
     <div id="rjIngBox" style="display:none;margin-top:8px"><div class="fila"><input id="rjIngV" inputmode="numeric" value="${falta.toLocaleString('es-CO')}" aria-label="Valor del ingreso"><input id="rjIngN" placeholder="¿De qué fue?" aria-label="Nota del ingreso"></div>
       <button class="btn pri full" id="rjIngOk">Anotar ingreso</button></div>
-    <button class="opcion" id="rjAho">Ahorro o efectivo guardado<small>${fmt(cubrible)} de este gasto se pagaron con plata que ya tenías</small></button>
+    <button class="opcion" id="rjAho">Ahorro o efectivo guardado<small>${fmt(cubrible)} de este gasto se pagaron con dinero que ya tenías</small></button>
     <button class="opcion" id="rjMe">Sí me pasé<small>Veamos cómo reacomodarlo</small></button>`);
   $('rjIng').onclick=()=>{ $('rjIngBox').style.display='block'; $('rjIngV').focus(); };
   $('rjIngV').oninput=()=>{ const n=numDe($('rjIngV').value); $('rjIngV').value=n?n.toLocaleString('es-CO'):''; };
@@ -1172,31 +1243,44 @@ function sugerirEje(a){
   if(!a.comercio||/^app\b/i.test(a.comercio.trim())) return '';
   return detectarEje(a.comercio.replace(/^pse\s+/i,'')) || '';
 }
-function cuadrePendiente(m){ return tipoIng()!=='variable' && !!D.config.ingresoMensual && !(D.cuadres||{})[m] && !(D.config.cuadreOmitido||{})[m] && D.movs.some(x=>mesDe(x.fecha)===m); }
-function confirmarSueldo(hacer){
-  const m=mesDe(hoyISO());
-  if(!cuadrePendiente(m)){ hacer(); return; }
-  abrirModal(`<h3>Antes de empezar el mes nuevo</h3>
-    <p class="small">¿Cuadramos <b>${nombreMes(m)}</b> con el banco? Así lo que no anotaste no se queda por fuera. Puedes contar el sueldo que acaba de llegar: yo lo descuento.</p>
-    <button class="btn pri full" id="csCuadrar">Cuadrar ${nombreMes(m).split(' ')[0]}</button><button class="btn full" id="csSin">Empezar sin cuadrar</button><button class="btn full" id="csNo">Cancelar</button>`);
-  $('csCuadrar').onclick=()=>{ cerrarModal(); if(hacer()) modalCuadre(m); };
-  $('csSin').onclick=()=>{ cerrarModal(); D.config.cuadreOmitido=D.config.cuadreOmitido||{}; D.config.cuadreOmitido[m]=true; hacer(); };
+let franja=null;
+function confirmarSueldo(hacer,fs){
+  const m=mesDe(hoyISO()), d=new Date((fs||hoyISO())+'T12:00:00'); d.setDate(d.getDate()-1); const fAnt=d.toISOString().slice(0,10);
+  const pend=(D.pendGuardar||[]).filter(p=>p.mes<=m);
+  if(pend.length){ resolverPend(pend[0],null,()=>confirmarSueldo(hacer,fs),pend[0].mes===m?fAnt:null); return; }
+  const listo=()=>{ D.config.revSueldo=D.config.revSueldo||{}; D.config.revSueldo[m]=true; return hacer(); };
+  if(!D.movs.some(x=>mesDe(x.fecha)===m)){ listo(); return; }
+  const sig=nombreMes(sumarMes(m,1)).split(' ')[0], mn=nombreMes(m).split(' ')[0];
+  abrirModal(`<h3>Antes de empezar ${sig}</h3><p class="small">¿Anotaste todos tus gastos de ${mn}? Repasa eje por eje: ${D.config.ejes.filter(e=>!esGuardar(e)).map(e=>esc(e.nombre)).join(', ')}.</p>
+    <button class="btn pri full" id="csSi">Sí, empezar ${sig}</button><button class="btn full" id="csFalta">Me faltó anotar algo</button><button class="btn full" id="csNo">Cancelar</button>`);
+  $('csSi').onclick=()=>{ cerrarModal(); listo(); };
+  $('csFalta').onclick=()=>{ cerrarModal(); franja={mes:m,hacer:listo,fecha:fAnt}; ir('anotar'); pintarFranja(); };
   $('csNo').onclick=cerrarModal;
+}
+function pintarFranja(){
+  const box=$('franja'); if(!box) return;
+  if(!franja){ box.innerHTML=''; return; }
+  const mn=nombreMes(franja.mes).split(' ')[0], sig=nombreMes(sumarMes(franja.mes,1)).split(' ')[0];
+  box.innerHTML=`<div class="aviso ok" style="margin-bottom:12px">Anota lo que te faltó de ${mn}.${franja.hacer?' Cuando termines, toca el botón y empieza el mes nuevo.':''}<div class="acciones"><button class="btn peq pri" id="frOk">${franja.hacer?`Ya anoté todo: empezar ${sig}`:'Ya anoté todo'}</button></div></div>`;
+  if(franja.fecha) $('fFecha').value=franja.fecha;
+  $('frOk').onclick=()=>{ const f=franja; franja=null; $('fFecha').value=hoyISO();
+    if(f.hacer) f.hacer(); else { D.config.revSueldo=D.config.revSueldo||{}; D.config.revSueldo[f.mes]=true; guardar(); render(); toast('Listo'); }
+    pintarFranja(); };
 }
 function renderSueldo(){
   const box=$('sueldoBox'); if(!box) return;
   const hoy=hoyISO(), dia=Number(hoy.slice(8,10)), ini=inicioCiclo(hoy);
   const reciente=ini && (new Date(hoy)-new Date(ini))<20*86400000;
   const Pm=mesDe(hoy), finMes=tipoIng()==='variable'?dia>=new Date(Number(hoy.slice(0,4)),Number(hoy.slice(5,7)),0).getDate()-3:(dia>=25&&!reciente), sinCuadre=D.config.ingresoMensual&&finMes&&!(D.cuadres||{})[Pm]&&D.movs.some(x=>mesDe(x.fecha)===Pm);
-  box.innerHTML = (sinCuadre?`<div class="aviso ok">Se acaba el mes: es buen momento para <b>cuadrar con el banco</b>${tipoIng()==='variable'?'':', antes de que llegue el sueldo'}. Así lo que no anotaste no se queda por fuera.<div class="acciones"><button class="btn peq" id="cuadreAv">Cuadrar ahora</button></div></div>`:'')+((tipoIng()!=='variable' && dia>=26 && !reciente && D.config.ingresoMensual) ? `<div class="aviso ok">¿Ya te llegó el sueldo? Si sí, desde hoy todo cuenta para ${nombreMes(sumarMes(mesCal(hoy),1))}.<div class="acciones"><button class="btn peq" id="sueldoSi">Sí, ya llegó</button></div></div>` : '');
+  box.innerHTML = (sinCuadre?`<div class="aviso ok">Se acaba el mes: revisa si tienes lo que deberías tener.<div class="acciones"><button class="btn peq" id="cuadreAv">Revisar</button></div></div>`:'')+((tipoIng()!=='variable' && dia>=26 && !reciente && D.config.ingresoMensual) ? `<div class="aviso ok">¿Ya te llegó el sueldo? Si sí, desde hoy todo cuenta para ${nombreMes(sumarMes(mesCal(hoy),1))}.<div class="acciones"><button class="btn peq" id="sueldoSi">Sí, ya llegó</button></div></div>` : '');
   const prevM=sumarMes(Pm,-1), diasIni=ini?(new Date(hoy)-new Date(ini))/86400000:99;
-  if(tipoIng()!=='variable' && reciente && diasIni<=10 && cuadrePendiente(prevM)){
-    box.insertAdjacentHTML('beforeend',`<div class="aviso ok">Llegó el sueldo y <b>${nombreMes(prevM)}</b> quedó sin cuadrar con el banco. Hazlo ahora para que lo que no anotaste no se quede por fuera.<div class="acciones"><button class="btn peq" id="cuadrePrev">Cuadrar ${nombreMes(prevM).split(' ')[0]}</button><button class="btn peq" id="cuadrePrevNo">Ahora no</button></div></div>`);
-    $('cuadrePrev').onclick=()=>modalCuadre(prevM);
-    $('cuadrePrevNo').onclick=()=>{ D.config.cuadreOmitido=D.config.cuadreOmitido||{}; D.config.cuadreOmitido[prevM]=true; guardar(); render(); };
+  if(tipoIng()!=='variable' && reciente && diasIni<=10 && !(D.config.revSueldo||{})[prevM] && D.movs.some(x=>mesDe(x.fecha)===prevM) && !(franja&&franja.mes===prevM)){
+    box.insertAdjacentHTML('beforeend',`<div class="aviso ok">Llegó el sueldo y empezó ${nombreMes(Pm).split(' ')[0]}. ¿Anotaste todos tus gastos de ${nombreMes(prevM).split(' ')[0]}?<div class="acciones"><button class="btn peq" id="sueldoTodos">Sí, todos</button><button class="btn peq" id="sueldoFalta">Me faltó anotar algo</button></div></div>`);
+    $('sueldoTodos').onclick=()=>{ D.config.revSueldo=D.config.revSueldo||{}; D.config.revSueldo[prevM]=true; guardar(); render(); };
+    $('sueldoFalta').onclick=()=>{ const d=new Date(ini+'T12:00:00'); d.setDate(d.getDate()-1); franja={mes:prevM,fecha:d.toISOString().slice(0,10)}; ir('anotar'); pintarFranja(); };
   }
-  if($('cuadreAv')) $('cuadreAv').onclick=()=>modalCuadre(Pm);
-  const b=$('sueldoSi'); if(b) b.onclick=()=>confirmarSueldo(()=>{ if(!iniciarCiclo(hoy)) return false; guardar(); render(); toast(`Empieza el mes de ${nombreMes(etiquetaCiclo(hoy))}`); return true; });
+  if($('cuadreAv')) $('cuadreAv').onclick=()=>modalCuadre();
+  const b=$('sueldoSi'); if(b) b.onclick=()=>confirmarSueldo(()=>{ if(!iniciarCiclo(hoy)) return false; guardar(); render(); toast(`Empieza el mes de ${nombreMes(etiquetaCiclo(hoy))}`); return true; },hoy);
   const info=$('ciclosInfo');
   if(info){
     const cs=(D.ciclos||[]).slice(-4).reverse();
@@ -1283,7 +1367,7 @@ function abrirModalImprevisto(mov, exceso){
   exceso=Math.round(exceso);
   const m=mesDe(mov.fecha), e=ejeById(mov.eje), col=colchonRestante(m), A=Math.max(0,ahorroAcumulado());
   const plan=planImprevisto(mov,exceso);
-  const txt=plan.pasos.map((p,i)=>`<li style="margin:6px 0">${p.tipo==='otros'?`<b>${fmt(p.monto)} de lo que te sobra este mes</b> en ${listaY(p.partes.map(x=>`${esc(x.nombre)} (${fmt(x.monto)})`))}. Es plata que todavía no tiene destino.`
+  const txt=plan.pasos.map((p,i)=>`<li style="margin:6px 0">${p.tipo==='otros'?`<b>${fmt(p.monto)} de lo que te sobra este mes</b> en ${listaY(p.partes.map(x=>`${esc(x.nombre)} (${fmt(x.monto)})`))}. Es dinero que todavía no tiene destino.`
     :p.tipo==='ahorro'?`<b>${fmt(p.monto)} de tu ahorro.</b> Para eso está. Te quedan ${fmt(p.queda)}.`
     :`<b>${fmt(p.monto)} repartidos en ${p.meses===1?nombreMes(sumarMes(m,1)):`los próximos ${p.meses} meses`}</b>: ${fmt(p.cuota)} menos en ${esc(e.nombre)} ${p.meses===1?'ese mes':'cada mes'}.`}</li>`).join('');
   const aviso=plan.A>0&&plan.pasos.some(p=>p.tipo==='ahorro')&&plan.pasos.some(p=>p.tipo==='futuro')?`<p class="small" style="margin:4px 0 0">No uso todo tu ahorro: te dejo ${fmt(plan.A-plan.pasos.find(p=>p.tipo==='ahorro').monto)} por si viene otro imprevisto.</p>`:'';
@@ -1360,9 +1444,20 @@ function avisos(m){
     const d=Math.round((new Date(g.fecha+'T12:00:00')-new Date(hoyISO()+'T12:00:00'))/86400000);
     if(d<=30){ const pc=g.valor?Math.round(g.apartado/g.valor*100):0;
       out.push({c:d<0||pc<100?'warn':'ok',t:d<0?`<b>${esc(g.nombre)}</b> venció hace ${-d} ${-d===1?'día':'días'}. ¿Ya lo pagaste?`:`En ${d} ${d===1?'día':'días'} vence <b>${esc(g.nombre)}</b>: llevas ${fmt(g.apartado)} de dinero guardado de ${fmt(g.valor)} (${pc}%).`,ac:[['Ya lo pagué',()=>modalPagarProg(g)]]}); }
-    const sinAp=(g.saltos||[]).includes(m);
+    const sinAp=(g.saltos||[]).includes(m)&&!(D.pendGuardar||[]).some(p=>p.ref===g.id&&p.mes===m);
     if(sinAp&&g.cuota){ const quedan=Math.max(0,mesesEntre(m,mesDe(g.fecha))-1), falta=g.valor-g.apartado-g.cuota*quedan;
       if(falta>0) out.push({c:'warn',t:`Este mes no guardaste dinero para <b>${esc(g.nombre)}</b>. Con la cuota de ${fmt(g.cuota)} te faltarían ${fmt(falta)} cuando venza.`,ac:[[`Subir la cuota a ${fmt(Math.ceil((g.valor-g.apartado)/Math.max(1,quedan)/100)*100)}`,()=>{ subirCuotaProg(g); }],['Lo cubro al final',()=>{ g.saltos=g.saltos.filter(x=>x!==m); g.aceptaFalta=true; guardar(); render(); }]]}); }
+  }
+  if(m===mesDe(hoyISO())){
+    const hoy=hoyISO(), dia=Number(hoy.slice(8,10)), finMes=tipoIng()==='variable'?dia>=new Date(Number(hoy.slice(0,4)),Number(hoy.slice(5,7)),0).getDate()-3:dia>=25;
+    for(const p of (D.pendGuardar||[]).filter(p=>p.mes<m||finMes)){
+      out.push({c:'warn',t:`${p.mes<m?'En '+nombreMes(p.mes):'Este mes'} no guardaste <b>${fmt(p.monto)}</b> para <b>${esc(p.nombre)}</b>. ¿Qué pasó con ese dinero?`,ac:[
+        ['Ya los guardé',()=>{ reponerGuardado(p,p.monto); D.pendGuardar=D.pendGuardar.filter(x=>x!==p); guardar(); render(); toast('Listo: vuelven a sumar'); }],
+        ['Me acuerdo en qué se fue',()=>resolverPend(p,'me')],
+        ['No sé en qué se fue',()=>resolverPend(p)]]});
+    }
+    const pr=D.config.ejes.find(e=>e.id==='proyectos');
+    if(pr&&pr.guardar===undefined&&D.config.ingresoMensual) out.unshift({c:'ok',t:`Tu eje <b>${esc(pr.nombre)}</b>, ¿es para gastar cada mes o para ir juntando dinero? Si es para guardar, lo que pactas se acumula mes a mes y tus compras del proyecto se pagan de ahí.`,ac:[['Para ir juntando dinero',()=>ponerTipoEje(pr.id,true)],['Para gastar cada mes',()=>ponerTipoEje(pr.id,false)]]});
   }
   if(m===mesDe(hoyISO())&&D.avisoColchon&&!D.avisoColchon.visto) out.push({c:'ok',t:`Unimos el colchón de imprevistos con Ahorro: ahora Ahorro es ${pct(D.avisoColchon.despues)} (antes ${pct(D.avisoColchon.antes)}). Cuando anotes un imprevisto, puedes pagarlo con tu ahorro.`,ac:[['Entendido',()=>{ D.avisoColchon.visto=true; guardar(); render(); }]]});
   if(m===mesDe(hoyISO())){ const pv=sumarMes(m,-1), ep=(D.extraPasado||{})[pv];
@@ -1382,7 +1477,7 @@ function avisos(m){
   for(const e of D.config.ejes){
     if(e.id==='ahorro') continue;
     const sobre=mm=>gastoEje(mm,e.id)>presupuesto(mm,e.id)+1;
-    const ant2=sumarMes(ant,-1), normal=mm=>gastoEje(mm,e.id)-cubiertoExtra(mm,e.id), sobreN=mm=>D.movs.some(x=>mesDe(x.fecha)===mm)&&normal(mm)>presupuesto(mm,e.id)-extraEje(mm,e.id)+1;
+    const ant2=sumarMes(ant,-1), normal=mm=>gastoEje(mm,e.id)-cubiertoExtra(mm,e.id), sobreN=mm=>D.movs.some(x=>mesDe(x.fecha)===mm)&&!mesIncompleto(mm)&&normal(mm)>presupuesto(mm,e.id)-extraEje(mm,e.id)+1;
     if(sobreN(m)&&sobreN(ant)&&sobreN(ant2)&&baseMes(m)){
       const prom=r1([m,ant,ant2].reduce((a,mm)=>a+normal(mm)/baseMes(mm)*100,0)/3);
       out.push({c:'warn',t:`Llevas 3 meses gastando más de lo pactado en <b>${esc(e.nombre)}</b> (en promedio ${pct(prom)} de ${pct(e.ideal)}). ¿Subimos ${esc(e.nombre)}, o le bajamos a este gasto? Si lo subes, otro eje tiene que bajar.`,ac:[['Revisar mis ejes','ajustes']]});
@@ -1391,9 +1486,9 @@ function avisos(m){
     }
   }
   const pAnt=D.pactos.filter(p=>mesDe(p.fecha)===ant);
-  if(D.movs.some(x=>mesDe(x.fecha)===ant)){
+  if(D.movs.some(x=>mesDe(x.fecha)===ant)&&!mesIncompleto(ant)){
     for(const e of D.config.ejes){
-      if(e.ideal>0 && e.id!=='deudas' && gastoEje(ant,e.id)<0.4*presupuesto(ant,e.id) && e.id!=='ahorro'){
+      if(e.ideal>0 && e.id!=='deudas' && !esGuardar(e) && gastoEje(ant,e.id)<0.4*presupuesto(ant,e.id) && e.id!=='ahorro'){
         out.push({c:'ok',t:`En ${nombreMes(ant)}, <b>${esc(e.nombre)}</b> quedó corto: usaste ${pct(gastoEje(ant,e.id)/ingresosMes(ant)*100)} de ${pct(e.ideal)} pactado. ¿Fue a propósito?`});
       }
     }
@@ -1448,7 +1543,7 @@ function buscarPrestamo(tipo, persona){
 }
 function modalPrestamo(tipo, datos){
   datos=datos||{};
-  abrirModal(`<h3>${tipo==='meDeben'?'Presté plata':'Me prestaron plata'}</h3>
+  abrirModal(`<h3>${tipo==='meDeben'?'Presté dinero':'Me prestaron dinero'}</h3>
     <label for="prPer">${tipo==='meDeben'?'¿A quién?':'¿Quién te prestó?'}</label><input id="prPer" value="${esc(datos.persona||'')}" autocomplete="off">
     <label for="prVal">Valor</label><input id="prVal" inputmode="numeric" value="${datos.monto?datos.monto.toLocaleString('es-CO'):''}">
     <div class="fila"><div><label for="prFec">Fecha</label><input type="date" id="prFec" value="${datos.fecha||hoyISO()}"></div>
@@ -1689,7 +1784,7 @@ function renderMetas(){
     const hist=pactosMeta.length?`<details style="margin-top:10px"><summary class="small">Lo que pactaste</summary>${pactosMeta.map(x=>`<div class="small" style="margin-top:6px">${fCorta2(x.fecha)} · ${esc(x.texto)}</div>`).join('')}</details>`:'';
     let html=`<div class="card">${cab}
       <div class="small" style="margin-top:10px">Saldo: <b style="color:var(--ink)">${fmt(meta.saldo)}</b> de ${fmt(meta.saldoInicial)} · Tasa ${String(meta.tasaEA).replace('.',',')}% E.A. · intereses ~${fmt(interesMes)}/mes</div>`;
-    if(meta.saldo<=0){ html+=`<div class="aviso ok" style="margin-top:10px">¡Meta cumplida! Se liberó ${fmt(meta.elegida?meta.elegida.cuota:0)} al mes. Ve a Ajustes y decide a qué eje pasa esa plata.</div>`; }
+    if(meta.saldo<=0){ html+=`<div class="aviso ok" style="margin-top:10px">¡Meta cumplida! Se liberó ${fmt(meta.elegida?meta.elegida.cuota:0)} al mes. Ve a Ajustes y decide a qué eje pasa ese dinero.</div>`; }
     else{
       if(meta.automatica){ const r=(D.recurrentes||[]).find(x=>x.metaId===meta.id); html+=`<div class="escenario elegido" style="margin-top:10px"><b>Se paga sola: ${fmt(meta.elegida.cuota)} al mes</b><br><span class="small">${r?TIPOS_REC[r.tipo]:'Pago automático'} · último pago en ${nombreMes(meta.elegida.fin)}. Para refinanciar o actualizar el saldo, edítalo en Ajustes → Pagos automáticos.</span>${desgloseCuota(meta,meta.elegida.cuota)}</div>`; html+=hist+`</div>`; box.insertAdjacentHTML('beforeend',html); return; }
       // decisión pendiente por no pagar lo pactado
@@ -1913,6 +2008,7 @@ function render(){
   actualizarRecurrentes();
   migrarColchon();
   actualizarProgramados();
+  actualizarGuardados();
   pasarSobranteColchon();
   pasarSobranteExtras();
   actualizarMetas();
@@ -1930,8 +2026,7 @@ function render(){
   $('avisos').querySelectorAll('[data-avfn]').forEach(b=>b.onclick=()=>fnsAv[Number(b.dataset.avfn)]());
 
   const ejes=D.config.ejes;
-  const guardados=['proyectos',ejeAhorroId(),'programados'];
-  const orden=ejes.filter(e=>!guardados.includes(e.id)).concat(guardados.map(id=>ejes.find(e=>e.id===id)).filter(Boolean));
+  const orden=ejes.filter(e=>!esGuardar(e)).concat(ejes.filter(esGuardarPropio),[ejeAhorroId(),'programados'].map(id=>ejes.find(e=>e.id===id)).filter(Boolean));
   const ideal=orden.map(()=>100);
   const real=orden.map(e=>{ const p=presupuesto(m,e.id), g=gastoEje(m,e.id); return p>0?Math.round(g/p*1000)/10:(g>0?150:0); });
   dibujarRadar(orden.map(e=>e.id==='programados'?'Programados':e.nombre), ideal, real);
@@ -1942,16 +2037,17 @@ function render(){
     return `<div class="eje"><div class="top"><span><span class="dot" style="background:${e.color}"></span> <b>${esc(e.nombre)}</b></span><span>${fmt(g)} <span class="small">de ${fmt(p)}</span></span></div>
       <div class="barra"><i style="width:${Math.min(100,r*100)}%;background:${color}"></i></div>
       <div class="small">${(()=>{ const ex=extraEje(m,e.id), aj=ajusteEje(m,e.id)-ex, cub=cubiertoExtra(m,e.id);
-        const txt=r>1?`Pasado por ${fmt(g-p)}`:cub>0?`Te pasaste ${fmt(cub)}, cubierto con tu ingreso extra. Te quedan ${fmt(ex-cub)} del extra`:`Quedan ${fmt(p-g)}${ex?` · incluye ${fmt(ex)} de ingreso extra`:''}`;
-        return txt+(aj?` · ajuste del mes ${aj>0?'+':''}${fmt(aj)}`:''); })()}</div></div>`;
+        const txt=r>1?`Pasado por ${fmt(g-p)}`:esGuardarPropio(e)?(g>=p-1?'Ya guardaste lo de este mes':`Faltan ${fmt(p-g)} por guardar este mes`):cub>0?`Te pasaste ${fmt(cub)}, cubierto con tu ingreso extra. Te quedan ${fmt(ex-cub)} del extra`:`Quedan ${fmt(p-g)}${ex?` · incluye ${fmt(ex)} de ingreso extra`:''}`;
+        return txt+(aj?` · ajuste del mes ${aj>0?'+':''}${fmt(aj)}`:''); })()}</div>${esGuardarPropio(e)?`<div class="small">Llevas <b style="color:var(--ink)">${fmt(guardadoEje(e.id))}</b> guardados${m===mesDe(hoyISO())&&D.movs.some(x=>x.auto==='guarda:'+e.id+':'+m)?` · <button class="btn peq" data-noguarde="${e.id}" style="padding:2px 8px">No guardé dinero este mes</button>`:''}</div>`:''}</div>`;
   }).join('');
+  $('ejesLista').querySelectorAll('[data-noguarde]').forEach(b=>b.onclick=()=>noGuarde('eje',b.dataset.noguarde));
 
   const fe=$('fEje'), prev=fe.value;
   fe.innerHTML=ejes.map(e=>`<option value="${e.id}">${esc(e.nombre)}</option>`).join('');
   if(prev&&ejeById(prev)) fe.value=prev;
 
   renderMovs();
-  { const a=ahorroAcumulado(), pg=programadoAcumulado(); $('guardadoInfo').innerHTML=(a||pg)?`Deberías tener guardado <b style="color:var(--ink)">${fmt(a+pg)}</b>: ahorro ${fmt(a)}${pg?` · programados ${fmt(pg)}`:''}`:''; }
+  { const a=ahorroAcumulado(), pg=programadoAcumulado(), pr=D.config.ejes.filter(esGuardarPropio).map(e=>[e.nombre,guardadoEje(e.id)]).filter(x=>x[1]), tp=pr.reduce((s,x)=>s+x[1],0); $('guardadoInfo').innerHTML=(a||pg||tp)?`Deberías tener guardado <b style="color:var(--ink)">${fmt(a+pg+tp)}</b>: ahorro ${fmt(a)}${pg?` · programados ${fmt(pg)}`:''}${pr.map(x=>` · ${esc(x[0])} ${fmt(x[1])}`).join('')}`:''; }
 
   renderRecurrentes();
   renderPrestamos();
@@ -1960,6 +2056,7 @@ function render(){
   renderPendientes();
   renderMetas();
   renderConf();
+  pintarFranja();
   setTimeout(revisarBienvenida,50);
 }
 
@@ -2066,7 +2163,7 @@ function revisarBienvenida(){
 }
 function abrirBienvenida(){
   const base=porDefecto().config;
-  const st={paso:1, tipo:'fijo', ing:0, dia:'', sel:Object.fromEntries(base.ejes.map(e=>[e.id,true])), propios:[], proyecto:'', colchon:0, ideales:null};
+  const st={paso:1, tipo:'fijo', ing:0, dia:'', sel:Object.fromEntries(base.ejes.map(e=>[e.id,true])), propios:[], proyecto:'', proGuardar:null, colchon:0, ideales:null};
   let radarB=null;
   const ejesElegidos=()=>{
     const l=base.ejes.filter(e=>st.sel[e.id]).map(e=>({...e}));
@@ -2083,21 +2180,25 @@ function abrirBienvenida(){
     let h=puntos();
     if(st.paso===1){
       h+=`<h3>Bienvenido a Balance</h3><p class="small">Unas preguntas rápidas para armar tu plan. Lo puedes cambiar después en Ajustes.</p>
-        <label>¿Cómo te llega la plata?</label>
+        <label>¿Cómo te llega el dinero?</label>
         <div class="chips" style="flex-wrap:wrap">${[['fijo','Salario fijo'],['variable','Ingresos variables']].map(([k,n])=>`<button data-bvtipo="${k}" class="${st.tipo===k?'on':''}">${n}</button>`).join('')}</div>
         <label for="bvIng">${st.tipo==='variable'?'¿Cuánto calculas que te entra al mes, más o menos?':'¿Cuánto es tu salario al mes, ya con los descuentos?'}</label><input id="bvIng" inputmode="numeric" value="${st.ing?st.ing.toLocaleString('es-CO'):''}" placeholder="$ 0">
         ${st.tipo==='variable'?'<p class="small" style="margin:4px 0 0">Es un valor tentativo: cada mes lo comparo con lo que de verdad entró.</p>':`<label for="bvDia">¿Qué día más o menos te pagan?</label><input id="bvDia" inputmode="numeric" value="${st.dia}" placeholder="Ej. 30">`}
         <p class="small" id="bvErr" style="color:var(--bad)"></p>
         <button class="btn pri full" id="bvSig">Siguiente</button><button class="btn full" id="bvSaltar">Lo hago después</button>`;
     } else if(st.paso===2){
-      h+=`<h3>Tus ejes</h3><p class="small">Son las partes en que repartes tu plata. Apaga las que no apliquen para ti y agrega las tuyas.</p>
+      h+=`<h3>Tus ejes</h3><p class="small">Son las partes en que repartes tu dinero. Apaga las que no apliquen para ti y agrega las tuyas.</p>
         <div class="chips" style="flex-wrap:wrap">${base.ejes.map(e=>`<button data-bvej="${e.id}" class="${st.sel[e.id]?'on':''}">${esc(e.nombre)}</button>`).join('')}${st.propios.map((p,i)=>`<button class="on" data-bvprop="${i}">${esc(p.nombre)} ✕</button>`).join('')}</div>
         <div class="fila"><input id="bvNuevo" placeholder="Otro eje, ej. Mascotas"><button class="btn" id="bvAdd" style="flex:0 0 auto">Agregar</button></div>
+        <select id="bvNuevoTipo" style="margin-top:6px" aria-label="Tipo del eje nuevo"><option value="no">Para gastar cada mes</option><option value="si">Para ir juntando dinero</option></select>
         <p class="small" id="bvErr" style="color:var(--bad)"></p>
         <button class="btn pri full" id="bvSig">Siguiente</button><button class="btn full" id="bvAtras">Atrás</button>`;
     } else if(st.paso===3){
-      h+=`<h3>Tu proyecto</h3><p class="small">¿Tienes un proyecto personal al que le quieras meter plata? Puede ser un estudio, un emprendimiento, un viaje…</p>
+      h+=`<h3>Tu proyecto</h3><p class="small">¿Tienes un proyecto personal al que le quieras meter dinero? Puede ser un estudio, un emprendimiento, un viaje…</p>
         <label for="bvPro">¿Cómo se llama?</label><input id="bvPro" value="${esc(st.proyecto)}" placeholder="Ej. Maestría, Emprendimiento, Viaje">
+        <label>¿Es para gastar cada mes o para ir juntando dinero?</label>
+        <div class="chips" style="flex-wrap:wrap">${[['no','Para gastar cada mes'],['si','Para ir juntando dinero']].map(([k,n])=>`<button data-bvpg="${k}" class="${st.proGuardar===(k==='si')?'on':''}">${n}</button>`).join('')}</div>
+        <p class="small" id="bvErr" style="color:var(--bad)"></p>
         <button class="btn pri full" id="bvSig">Siguiente</button><button class="btn full" id="bvNoPro">No tengo proyecto</button><button class="btn full" id="bvAtras">Atrás</button>`;
     } else {
       if(!st.ideales) proponer();
@@ -2120,11 +2221,12 @@ function abrirBienvenida(){
     } else if(st.paso===2){
       document.querySelectorAll('[data-bvej]').forEach(b=>b.onclick=()=>{ st.sel[b.dataset.bvej]=!st.sel[b.dataset.bvej]; st.ideales=null; pintar(); });
       document.querySelectorAll('[data-bvprop]').forEach(b=>b.onclick=()=>{ st.propios.splice(Number(b.dataset.bvprop),1); st.ideales=null; pintar(); });
-      const add=()=>{ const n=$('bvNuevo').value.trim(); if(!n) return; const cols=['#c25b8a','#3f8f9c','#8a6d3b','#6d7f2a','#5a6bb0']; st.propios.push({id:'eje'+uid(),nombre:n,color:cols[st.propios.length%cols.length],ideal:5,palabras:norm(n)}); st.ideales=null; pintar(); };
+      const add=()=>{ const n=$('bvNuevo').value.trim(); if(!n) return; const cols=['#c25b8a','#3f8f9c','#8a6d3b','#6d7f2a','#5a6bb0']; st.propios.push({id:'eje'+uid(),nombre:n,color:cols[st.propios.length%cols.length],ideal:5,palabras:norm(n),guardar:$('bvNuevoTipo').value==='si'}); st.ideales=null; pintar(); };
       $('bvAdd').onclick=add; $('bvNuevo').onkeydown=e=>{ if(e.key==='Enter') add(); };
       $('bvSig').onclick=()=>{ if(ejesElegidos().length<3){ $('bvErr').textContent='Escoge al menos 3 ejes para que se arme la figura.'; return; } st.paso=st.sel.proyectos?3:4; pintar(); };
     } else if(st.paso===3){
-      $('bvSig').onclick=()=>{ st.proyecto=$('bvPro').value.trim(); st.paso=4; pintar(); };
+      document.querySelectorAll('[data-bvpg]').forEach(b=>b.onclick=()=>{ st.proyecto=$('bvPro').value.trim(); st.proGuardar=b.dataset.bvpg==='si'; pintar(); });
+      $('bvSig').onclick=()=>{ st.proyecto=$('bvPro').value.trim(); if(st.proGuardar===null){ $('bvErr').textContent='Escoge si es para gastar o para ir juntando dinero.'; return; } st.paso=4; pintar(); };
       $('bvNoPro').onclick=()=>{ st.sel.proyectos=false; st.proyecto=''; st.ideales=null; if(ejesElegidos().length<3){ st.sel.proyectos=true; toast('Necesitas al menos 3 ejes: agrega otro en el paso anterior'); return; } st.paso=4; pintar(); };
     } else {
       const l=ejesElegidos();
@@ -2141,6 +2243,7 @@ function abrirBienvenida(){
       $('bvFin').onclick=()=>{
         if(Math.abs(suma()-100)>0.5){ proponerDesde(); pintar(); toast('Ajusté los porcentajes para que sumen 100%'); return; }
         const fin=ejesElegidos().map(e=>({...e,ideal:st.ideales[e.id]||0,palabras:e.id==='proyectos'?'':e.palabras}));
+        fin.forEach(e=>{ if(e.id==='proyectos') e.guardar=!!st.proGuardar; else if(e.id!=='ahorro'&&e.id!=='programados'&&e.guardar===undefined) e.guardar=false; if(e.guardar) prepararGuardar(e); });
         D.config.ejes=fin;
         D.config.ejesApagados=base.ejes.filter(e=>!fin.find(x=>x.id===e.id)).map(e=>({...e,ideal:0,palabras:e.id==='proyectos'?'':e.palabras}));
         D.config.ingresoMensual=st.ing; D.config.tipoIngreso=st.tipo; D.config.colchonPct=st.colchon; D.config.sinColchon=true; if(st.dia) D.config.diaPago=Number(st.dia); D.config.bienvenida=true;
@@ -2155,9 +2258,11 @@ function pintarEjesConf(){
   $('ejesConf').innerHTML=confBorrador.ejes.map((e,i)=>`<div class="ejeconf">
     <div class="fila"><input data-k="nombre" data-i="${i}" value="${esc(e.nombre)}" aria-label="Nombre del eje"><input type="color" data-k="color" data-i="${i}" value="${e.color}" style="flex:0 0 52px;padding:2px;height:44px" aria-label="Color"><button class="btn peq" data-quitar="${i}" style="flex:0 0 auto;font-size:18px;padding:6px 10px" aria-label="Quitar eje ${esc(e.nombre)}">🗑</button></div>
     <div class="fila" style="margin-top:6px"><label style="margin:0;flex:0 0 auto">% ideal</label><input data-k="ideal" data-i="${i}" inputmode="decimal" value="${String(e.ideal).replace('.',',')}" style="flex:0 0 90px"></div>
+    ${e.id==='programados'||e.id===ejeAhorroId()?`<p class="small" style="margin:6px 0 0">Para ir juntando dinero</p>`:`<select data-k="guardar" data-i="${i}" style="margin-top:6px" aria-label="¿Para gastar cada mes o para ir juntando dinero?">${e.guardar===undefined&&!D.config.ejes.find(x=>x.id===e.id)?'<option value="" selected>¿Para gastar cada mes o para ir juntando dinero?</option>':''}<option value="no" ${e.guardar===true?'':'selected'}>Para gastar cada mes</option><option value="si" ${e.guardar===true?'selected':''}>Para ir juntando dinero</option></select>`}
     <details style="margin-top:6px"><summary class="small">Palabras que lo identifican (opcional)</summary><textarea data-k="palabras" data-i="${i}" style="margin-top:6px">${esc(e.palabras)}</textarea></details></div>`).join('');
   $('ejesConf').querySelectorAll('[data-k]').forEach(inp=>inp.oninput=()=>{
     const e=confBorrador.ejes[inp.dataset.i], k=inp.dataset.k;
+    if(k==='guardar'){ if(inp.value) e.guardar=inp.value==='si'; marcarEjes(); return; }
     e[k]=k==='ideal'?Number(inp.value.replace(',','.'))||0:inp.value; sumaIdeal(); marcarEjes();
   });
   $('ejesConf').querySelectorAll('[data-quitar]').forEach(b=>b.onclick=()=>{
@@ -2184,7 +2289,7 @@ $('cIng').addEventListener('input',marcarIng);
 const AYUDA_ING={fijo:'Tus ejes se calculan siempre sobre tu salario, para que sean estables mes a mes. Si te entra algo extra, no los mueve: te pregunto a dónde lo mandas.',variable:'Los ejes se calculan sobre un ingreso tentativo. Tu mes va del 1 al último día, y al cerrar cada mes comparo lo que entró con lo tentativo.'};
 function pintarTipoIng(){ const t=tipoIng(); $('cTipoIng').value=t; $('tipoIngAyuda').textContent=AYUDA_ING[t]; $('bloqueCiclo').style.display=t==='variable'?'none':''; $('lblIng').textContent=t==='variable'?'Ingreso tentativo al mes':'Ingreso neto mensual fijo'; }
 $('cTipoIng').onchange=()=>{ const t=$('cTipoIng').value; D.config.tipoIngreso=t; if(confBorrador) confBorrador.tipoIngreso=t; pactar(`Cambié mi tipo de ingreso a: ${$('cTipoIng').selectedOptions[0].textContent}.`); mesVista=mesDe(hoyISO()); movSync=null; guardar(); pintarTipoIng(); $('cTipoIng').blur(); render(); toast('Tipo de ingreso guardado'); };
-$('btnCiclo').onclick=()=>{ const f=$('cicloFecha').value; if(!f){ toast('Escoge la fecha en que llegó el sueldo'); return; } confirmarSueldo(()=>{ if(!iniciarCiclo(f)){ toast('Ya hay una llegada del sueldo registrada cerca de esa fecha'); return false; } guardar(); render(); toast(`Listo: desde el ${f.slice(8,10)}/${f.slice(5,7)} cuenta para ${nombreMes(etiquetaCiclo(f))}`); return true; }); };
+$('btnCiclo').onclick=()=>{ const f=$('cicloFecha').value; if(!f){ toast('Escoge la fecha en que llegó el sueldo'); return; } confirmarSueldo(()=>{ if(!iniciarCiclo(f)){ toast('Ya hay una llegada del sueldo registrada cerca de esa fecha'); return false; } guardar(); render(); toast(`Listo: desde el ${f.slice(8,10)}/${f.slice(5,7)} cuenta para ${nombreMes(etiquetaCiclo(f))}`); return true; },f); };
 $('btnAddEje').onclick=()=>{ confBorrador.ejes.push({id:'eje'+uid(),nombre:'Nuevo eje',color:'#888780',ideal:0,palabras:''}); marcarEjes(); pintarEjesConf(); };
 function guardarIngresos(listo){
   const viejo=D.config.ingresoMensual||0, ing=numDe($('cIng').value)||viejo, col=Number($('cCol').value.replace(',','.'))||0, col0=Number(D.config.colchonPct)||0, colCambio=$('cCol').value!==''&&col!==col0;
@@ -2196,6 +2301,10 @@ function guardarIngresos(listo){
 }
 function guardarEjes(){
   const antes=D.config, cambios=[];
+  confBorrador.ejes.forEach(e=>{ if(e.id==='programados'||e.id===ejeAhorroId()) return; const v=antes.ejes.find(x=>x.id===e.id), era=!!(v&&v.guardar===true), es=e.guardar===true;
+    if(es&&(!v||!era)){ prepararGuardar(e); cambios.push(`${e.nombre} pasó a ser para ir juntando dinero`); }
+    else if(!es&&era){ const acc=prepararGastar(e); cambios.push(`${e.nombre} pasó a ser para gastar cada mes${acc>0?` y sus ${fmt(acc)} guardados pasaron a mi ahorro`:''}`); }
+    else if(e.guardar===undefined&&!v) e.guardar=false; });
   confBorrador.ejes.forEach(e=>{ const v=antes.ejes.find(x=>x.id===e.id); if(!v) cambios.push(`agregué el eje ${e.nombre} con ${e.ideal}%`); else if(v.ideal!==e.ideal) cambios.push(`${e.nombre} de ${v.ideal}% a ${e.ideal}%`); });
   antes.ejes.forEach(v=>{ if(!confBorrador.ejes.find(e=>e.id===v.id)) cambios.push(`quité el eje ${v.nombre}`); });
   D.config.ejes=confBorrador.ejes;
@@ -2203,7 +2312,7 @@ function guardarEjes(){
   sucioEjes=false; guardar();
 }
 $('btnGuardarIng').onclick=()=>{ if(!sucioIng){ toast('No hay cambios por guardar'); return; } guardarIngresos(()=>{ document.activeElement&&document.activeElement.blur(); toast('Ingresos guardados'); confBorrador=null; sucioEjes=false; render(); }); };
-$('btnGuardarConf').onclick=()=>{ if(!sucioEjes){ toast('No hay cambios por guardar'); return; } guardarEjes(); document.activeElement&&document.activeElement.blur(); toast('Ejes guardados'); if(!sucioIng) confBorrador=null; render(); };
+$('btnGuardarConf').onclick=()=>{ if(!sucioEjes){ toast('No hay cambios por guardar'); return; } const sin=confBorrador.ejes.find(e=>e.guardar===undefined&&!D.config.ejes.find(x=>x.id===e.id)); if(sin){ toast(`Escoge si ${sin.nombre} es para gastar o para ir juntando dinero`); return; } guardarEjes(); document.activeElement&&document.activeElement.blur(); toast('Ejes guardados'); if(!sucioIng) confBorrador=null; render(); };
 
 /* ---------- respaldo y resumen ---------- */
 function descargar(nombre, contenido, tipo){
@@ -2286,7 +2395,7 @@ function consultaGasto(monto, ejeId, nota){
       [['Anotarlo como imprevisto',()=>responder(registrar({fecha:hoyISO(),tipo:'gasto',monto,eje:ejeId,nota:nota||'',imprevisto:true},false))],['Mejor no',()=>responder('Listo, no anoto nada.')]]);
   } else {
     const metas=D.metas.filter(x=>x.elegida&&x.saldo>0).map(x=>`“${esc(x.nombre)}”`);
-    responder(`Siendo claros: no da sin desbalancear el plan. En ${esc(e.nombre)} te quedan ${fmt(Math.max(0,libre))}${col?` y en el colchón ${fmt(col)}`:''}; te faltarían ${fmt(monto-Math.max(0,libre)-col)}. ${disp>=monto?'La plata existe en otros ejes, pero sacarla de ahí':'Además, no te alcanza con lo que queda del mes, y hacerlo'} afectaría tus pactos${metas.length?' (como '+metas.join(', ')+')':''}. Opciones: esperar a ${nombreMes(sumarMes(m,1))}, recortar otro eje o correr una meta.`);
+    responder(`Siendo claros: no da sin desbalancear el plan. En ${esc(e.nombre)} te quedan ${fmt(Math.max(0,libre))}${col?` y en el colchón ${fmt(col)}`:''}; te faltarían ${fmt(monto-Math.max(0,libre)-col)}. ${disp>=monto?'El dinero existe en otros ejes, pero sacarla de ahí':'Además, no te alcanza con lo que queda del mes, y hacerlo'} afectaría tus pactos${metas.length?' (como '+metas.join(', ')+')':''}. Opciones: esperar a ${nombreMes(sumarMes(m,1))}, recortar otro eje o correr una meta.`);
   }
 }
 function preguntarEje(r, onElegir){
@@ -2303,7 +2412,7 @@ function procesar(texto, auto, fechaDada){
     guardar(); render();
     return responder(`Pasé ${n} movimientos a <b>Por confirmar</b> en Inicio.${dup?` ${dup} ${dup===1?'parece duplicado':'parecen duplicados'}: revísalos.`:''}${lineasExt.length-n?` ${lineasExt.length-n===1?'1 no traía valor o era de un tipo que ignoras':(lineasExt.length-n)+' no traían valor o eran de un tipo que ignoras'}.`:''}`,[['Ver en Inicio',()=>ir('inicio')]]);
   }
-  const F=fechaDada||hoyISO();
+  const F=fechaDada||(franja&&franja.fecha)||hoyISO();
   burbuja('yo', esc(texto));
   const n=norm(texto).replace(/[¿?¡!]/g,' ').replace(/\s+/g,' ').trim();
   let m;
@@ -2318,8 +2427,8 @@ function procesar(texto, auto, fechaDada){
   if((m=n.match(/^(?:crea|crear|agrega|agregar|anade|nuevo)\s+(?:un\s+)?(?:nuevo\s+)?eje\s+(?:de\s+|llamado\s+|para\s+)?(.+?)(?:\s+(?:con|de|al?)\s+(\d+(?:[.,]\d+)?)\s*(?:%|por ?ciento)?)?$/))){
     const nombre=m[1].trim().replace(/^\w/,c=>c.toUpperCase()), v=m[2]?Number(m[2].replace(',','.')):0;
     if(buscarEje(nombre)) return responder(`Ya tienes un eje parecido: ${esc(buscarEje(nombre).nombre)}.`);
-    D.config.ejes.push({id:'eje'+uid(),nombre,color:'#888780',ideal:v,palabras:norm(nombre)}); pactar(`Agregué el eje ${nombre} con ${v}%.`); guardar(); render();
-    return responder(`Creé el eje <b>${esc(nombre)}</b> con ${pct(v)}. En Ajustes le puedes cambiar el color y agregarle palabras.`);
+    D.config.ejes.push({id:'eje'+uid(),nombre,color:'#888780',ideal:v,palabras:norm(nombre),guardar:false}); pactar(`Agregué el eje ${nombre} con ${v}%.`); guardar(); render();
+    return responder(`Creé el eje <b>${esc(nombre)}</b> con ${pct(v)}, para gastar cada mes. Si es para ir juntando dinero, o para cambiarle el color y las palabras, ve a Ajustes → Tus ejes.`);
   }
   if((m=n.match(/^(?:quita|quitar|borra|borrar|elimina|eliminar)\s+(?:el\s+)?eje\s+(.+)$/))){
     const e=buscarEje(m[1]); if(!e) return responder(`No encontré el eje “${esc(m[1])}”.`);
@@ -2346,7 +2455,7 @@ function procesar(texto, auto, fechaDada){
   if((m=n.match(/^(.+?)\s+me (?:presto|prestaron)\s+(.+)$/))||(m=n.match(/^me presto\s+(\D+?)\s+(.+)$/))){ const {monto}=extraerMonto(m[2]); if(monto){ const p=crearPrestamo('yoDebo',m[1],monto,F); guardar(); render(); return responder(`Anotado: le debes ${fmt(monto)} a ${esc(p.persona)}.`); } }
   if((m=n.match(/^(.+?)\s+me (?:pago|devolvio|abono|consigno)\s+(.+)$/))){ const {monto}=extraerMonto(m[2]); const p=buscarPrestamo('meDeben',m[1]); if(monto&&p){ const r=abonarPrestamo(p,monto,F); guardar(); render(); return responder(`Anotado: ${esc(p.persona)} te pagó ${fmt(r)}. ${p.estado==='pagado'?'¡Quedó a paz y salvo!':`Todavía te debe ${fmt(pendientePrest(p))}.`}`); } }
   if((m=n.match(/^le (?:pague|devolvi|abone|consigne)\s+(.+?)\s+a\s+(.+)$/))){ const {monto}=extraerMonto(m[1]); const p=buscarPrestamo('yoDebo',m[2]); if(monto&&p){ const r=abonarPrestamo(p,monto,F); guardar(); render(); return responder(`Anotado: le pagaste ${fmt(r)} a ${esc(p.persona)}. ${p.estado==='pagado'?'¡Quedaste a paz y salvo!':`Todavía le debes ${fmt(pendientePrest(p))}.`}`); } }
-  if(/(quien|quienes) me debe|cuanto me deben/.test(n)){ const ab=(D.prestamos||[]).filter(p=>p.estado==='abierto'&&p.tipo==='meDeben'); return responder(ab.length?'Te deben: '+ab.map(p=>`${esc(p.persona)} ${fmt(pendientePrest(p))}`).join(', ')+'.':'Nadie te debe plata en este momento.'); }
+  if(/(quien|quienes) me debe|cuanto me deben/.test(n)){ const ab=(D.prestamos||[]).filter(p=>p.estado==='abierto'&&p.tipo==='meDeben'); return responder(ab.length?'Te deben: '+ab.map(p=>`${esc(p.persona)} ${fmt(pendientePrest(p))}`).join(', ')+'.':'Nadie te debe dinero en este momento.'); }
   const esConsulta=/^(me da|me alcanza|alcanza|puedo|podria|deberia|me sirve)\b/.test(n);
   const r=interpretar(texto);
   if(esConsulta){
@@ -2360,7 +2469,7 @@ function procesar(texto, auto, fechaDada){
   }
   const pg=r.tipo==='gasto'&&progPorTexto(texto), tn=norm(texto);
   if(pg&&/(ahorr|apart|guard|bolsillo|cuota)/.test(tn)&&!/(pague|pago el|pagar|renove)/.test(tn)){
-    return responder(`El dinero guardado para <b>${esc(pg.nombre)}</b> se anota solo cada mes (${fmt(pg.cuota)}), así que no tienes que anotarlo. Llevas ${fmt(pg.apartado)} de ${fmt(pg.valor)}. Solo pasa esa plata a tu bolsillo. Si algún mes no lo guardaste, ábrelo en Metas → Gastos programados y toca “No guardé dinero este mes”.`);
+    return responder(`El dinero guardado para <b>${esc(pg.nombre)}</b> se anota solo cada mes (${fmt(pg.cuota)}), así que no tienes que anotarlo. Llevas ${fmt(pg.apartado)} de ${fmt(pg.valor)}. Solo pasa ese dinero a tu bolsillo. Si algún mes no lo guardaste, ábrelo en Metas → Gastos programados y toca “No guardé dinero este mes”.`);
   }
   const cerca=pg&&r.monto>=pg.valor*0.8&&(new Date(pg.fecha+'T12:00:00')-new Date(hoyISO()+'T12:00:00'))/86400000<=60;
   if(pg&&!cerca&&!/(pague|pago|pagar|renove|compre|saque)/.test(tn)) return responder(`¿Eso fue el pago de <b>${esc(pg.nombre)}</b>? Si ya lo pagaste, escribe “pagué ${esc(pg.nombre.toLowerCase())} ${fmt(r.monto)}” o tócalo en Metas → Gastos programados → Ya lo pagué.`);
