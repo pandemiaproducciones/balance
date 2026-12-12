@@ -396,33 +396,40 @@ async function api(accion, extra){
 }
 function estadoNube(t){ const el=document.getElementById('nEstado'); if(el) el.textContent=t; }
 const horaYa = () => new Date().toLocaleTimeString('es-CO',{hour:'2-digit',minute:'2-digit'});
+/* sincronización: recuerda qué versión de la nube vio este dispositivo, para no pisar datos de otro */
+function huella(o){ const t=JSON.stringify(o||null); let h=5381; for(let i=0;i<t.length;i++) h=((h<<5)+h+t.charCodeAt(i))|0; return t.length+':'+h; }
+function leerSync(){ try{ const s=JSON.parse(localStorage.getItem('balance_sync')||'null'); return s&&NUBE&&s.t===NUBE.t?s:null; }catch(e){ return null; } }
+function ponerSync(h){ try{ localStorage.setItem('balance_sync',JSON.stringify({t:NUBE.t,h,ts:D._ts||0})); }catch(e){} }
 function programarSubida(){ if(!NUBE||!LLAVE) return; pendiente=true; clearTimeout(subidaT); subidaT=setTimeout(subir,1200); }
-async function subir(){
+async function subir(forzar){
   if(!NUBE||!LLAVE||subiendo) return;
+  if(!nubeLista&&!forzar){ pendiente=false; return; }
   nubeLista=true;
   subiendo=true; pendiente=false;
   try{
     const extra={datos:await cifrar(D)}; if(llavesPend) extra.llaves=llavesPend;
     const r=await api('guardar',extra);
-    if(r.ok){ if(extra.llaves){ llavesRemotas=extra.llaves; llavesPend=null; } estadoNube('Sincronizado y cifrado · '+horaYa()); }
+    if(r.ok){ ponerSync(huella(extra.datos)); if(extra.llaves){ llavesRemotas=extra.llaves; llavesPend=null; } estadoNube('Sincronizado y cifrado · '+horaYa()); }
     else estadoNube('Error: '+(r.error||'no se pudo guardar'));
   }catch(e){ pendiente=true; estadoNube('Sin conexión: se guardó en el dispositivo y se sube después.'); }
   subiendo=false; if(pendiente) programarSubida();
 }
 async function bajar(){
-  if(!NUBE||pendiente||subiendo) return;
+  if(!NUBE||subiendo||(pendiente&&nubeLista)) return;
   let r;
   try{ r=await api('leer'); }catch(e){ estadoNube('No pude conectar con el servidor ('+(e&&e.message||e)+'). Toca “Probar conexión”.'); return; }
   if(!r.ok){ estadoNube('Error: '+(r.error||'')); return; }
   llavesRemotas=r.llaves;
-  if(!r.llaves){ if(!LLAVE) return modalCrearClave(); return subir(); }
+  if(!r.llaves){ if(!LLAVE) return modalCrearClave(); return subir(true); }
   if(!LLAVE) return modalPedirClave(r);
   if(r.datos){
     let remoto; try{ remoto=await descifrar(r.datos); }catch(e){ LLAVE=null; try{ localStorage.removeItem('balance_llave'); }catch(x){} return modalPedirClave(r); }
-    if((remoto._ts||0)<(D._ts||0)){ await subir(); if(r.bandeja&&r.bandeja.length) procesarBandeja(r.bandeja); return; }
-    try{ nubeLista=true; D=remoto; D.movs=D.movs||[];D.ajustes=D.ajustes||[];D.pactos=D.pactos||[];D.metas=D.metas||[];D.pendientes=D.pendientes||[];D.config.comercios=D.config.comercios||{};D.config.ignorar=D.config.ignorar||[]; guardarLocal(); render(); estadoNube('Sincronizado y cifrado · '+horaYa()); }
+    const sy=leerSync(), h=huella(r.datos);
+    if(sy&&sy.h===h){ nubeLista=true; if((D._ts||0)>sy.ts) await subir(true); else estadoNube('Sincronizado y cifrado · '+horaYa()); if(r.bandeja&&r.bandeja.length) procesarBandeja(r.bandeja); return; }
+    if(sy&&(D._ts||0)>sy.ts) toast('Había cambios más nuevos desde otro dispositivo: uso esos');
+    try{ nubeLista=true; D=remoto; ponerSync(h); D.movs=D.movs||[];D.ajustes=D.ajustes||[];D.pactos=D.pactos||[];D.metas=D.metas||[];D.pendientes=D.pendientes||[];D.config.comercios=D.config.comercios||{};D.config.ignorar=D.config.ignorar||[]; guardarLocal(); render(); estadoNube('Sincronizado y cifrado · '+horaYa()); }
     catch(e){ LLAVE=null; try{ localStorage.removeItem('balance_llave'); }catch(x){} return modalPedirClave(r); }
-  } else await subir();
+  } else await subir(true);
   if(r.bandeja&&r.bandeja.length) procesarBandeja(r.bandeja);
 }
 async function procesarBandeja(items){
@@ -456,7 +463,7 @@ function modalCrearClave(){
     const crudo=azar(32), codigo=nuevoCodigo();
     llavesPend={p:await envolver(crudo,a), r:await envolver(crudo,normCodigo(codigo))};
     await usarLlave(crudo);
-    mostrarCodigo(codigo, async()=>{ await subir(); pintarConexion(); toast('¡Listo! Tus datos quedaron cifrados.'); });
+    mostrarCodigo(codigo, async()=>{ await subir(true); pintarConexion(); toast('¡Listo! Tus datos quedaron cifrados.'); });
   };
 }
 function mostrarCodigo(codigo, alTerminar){
@@ -499,7 +506,7 @@ function modalRecuperar(r){
     let crudo; try{ crudo=await desenvolver(r.llaves.r,normCodigo($('rc0').value)); }catch(e){ $('recErr').textContent='Ese código no es correcto.'; return; }
     llavesPend={p:await envolver(crudo,a), r:r.llaves.r};
     await usarLlave(crudo); cerrarModal(); toast('Acceso recuperado. Tu contraseña cambió.');
-    pendiente=false; await bajar(); await subir();
+    pendiente=false; await bajar(); await subir(true);
   };
 }
 function modalCambiarClave(){
@@ -516,7 +523,7 @@ function modalCambiarClave(){
     if(a.length<6){ $('mcErr').textContent='Debe tener al menos 6 caracteres.'; return; }
     if(a!==b){ $('mcErr').textContent='Las dos contraseñas no coinciden.'; return; }
     let crudo; try{ crudo=await desenvolver(llavesRemotas.p,$('mc0').value); }catch(e){ $('mcErr').textContent='La contraseña actual no es correcta.'; return; }
-    llavesPend={p:await envolver(crudo,a), r:llavesRemotas.r}; cerrarModal(); await subir(); toast('Contraseña cambiada');
+    llavesPend={p:await envolver(crudo,a), r:llavesRemotas.r}; cerrarModal(); await subir(true); toast('Contraseña cambiada');
   };
 }
 function modalSiri(){
@@ -562,11 +569,13 @@ function pintarConexion(){
   if(NUBE){
     box.innerHTML=`<p style="margin:0 0 6px">Conectado como <b>${esc(NUBE.n)}</b>. Tus datos se guardan cifrados.</p>
       <button class="btn full" id="cxProbar">Probar conexión</button>
+      <button class="btn full" id="cxTraer">Traer mis datos de la nube</button>
       <button class="btn full" id="cxSiri" hidden>Configurar Siri</button>
       <button class="btn full" id="cxAuto" hidden>Automatizar compras (SMS del banco)</button>
       <button class="btn full" id="cxLog" hidden>Últimos mensajes recibidos</button>
       <button class="btn full" id="cxClave">Cambiar contraseña</button>
       <button class="btn full danger" id="cxSalir">Desconectar este dispositivo</button>`;
+    $('cxTraer').onclick=()=>{ if(!confirm('¿Reemplazar lo que hay en este dispositivo con lo que está guardado en la nube?')) return; try{ localStorage.removeItem('balance_sync'); }catch(e){} pendiente=false; nubeLista=false; bajar(); };
     $('cxProbar').onclick=async()=>{
       estadoNube('Probando…'); const res=[];
       try{ const t=await (await fetch(NUBE.u+'?accion=ping&t='+encodeURIComponent(NUBE.t))).text(); res.push('Lectura: OK ('+t.slice(0,40)+')'); }catch(e){ res.push('Lectura: FALLA ('+e.message+')'); }
