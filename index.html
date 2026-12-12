@@ -2191,7 +2191,19 @@ function revisarBienvenida(){
   if(D.config.ingresoMensual>0||D.movs.length||(D.metas||[]).length){ D.config.bienvenida=true; return; }
   if(NUBE&&!nubeLista) return;
   if($('modalFondo').classList.contains('act')) return;
-  bienvenidaVista=true; abrirBienvenida();
+  bienvenidaVista=true;
+  if(!NUBE&&!D.config.soloLocal){ abrirEntrada(); return; }
+  abrirBienvenida();
+}
+function abrirEntrada(){
+  abrirModal(`<h3>Bienvenido a Balance</h3>
+    <p class="small">Tu dinero en equilibrio. Para guardar tus datos cifrados y con respaldo, entra con tu link personal.</p>
+    <button class="opcion" id="enLink">Tengo mi link personal<small>Pégalo aquí y entras a tu cuenta</small></button>
+    <div id="enBox" style="display:none;margin-bottom:8px"><input id="enUrl" placeholder="https://…?conectar=…" autocomplete="off" aria-label="Tu link personal"><button class="btn pri full" id="enOk">Entrar</button></div>
+    <button class="opcion" id="enLocal">Probar en este celular<small>Tus datos quedan solo aquí, sin respaldo. Pídele tu link personal a quien te invitó.</small></button>`);
+  $('enLink').onclick=()=>{ $('enBox').style.display='block'; $('enUrl').focus(); };
+  $('enOk').onclick=()=>{ const v=$('enUrl').value.trim(), m=v.match(/[?&]conectar=([^&\s]+)/); if(!m){ toast('Ese no parece un link de Balance'); return; } cerrarModal(); bienvenidaVista=false; conectarCon(m[1]); };
+  $('enLocal').onclick=()=>{ D.config.soloLocal=true; guardar(); cerrarModal(); abrirBienvenida(); };
 }
 function abrirBienvenida(){
   const base=porDefecto().config;
