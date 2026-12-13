@@ -18,6 +18,7 @@
 const APP_URL = 'https://pandemiaproducciones.github.io/balance/';
 const CARPETA = 'Balance – usuarios';
 const TROZO = 40000;
+const COPIAS = 8; // copias de seguridad que se conservan por usuario
 // URL de tu aplicación web (termina en /exec). Si la dejas vacía, se detecta sola.
 const URL_FIJA = '';
 
@@ -26,6 +27,7 @@ function onOpen() {
     .addItem('Nuevo usuario', 'nuevoUsuario')
     .addItem('Ver link de un usuario', 'verLink')
     .addItem('Configurar', 'configurar')
+    .addItem('Hacer copia de seguridad ahora', 'respaldoSemanal')
     .addToUi();
 }
 
@@ -40,6 +42,7 @@ function configurar() {
   if (h.getRange(1, 5).getValue() !== 'link') h.getRange(1, 5).setValue('link');
   const ya = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'procesarPendientes'; });
   if (!ya) ScriptApp.newTrigger('procesarPendientes').timeBased().everyMinutes(1).create();
+  instalarRespaldos();
   carpeta();
   try {
     SpreadsheetApp.getUi().alert('Balance quedó configurado. Ahora implementa la aplicación web y luego usa el menú Balance → Nuevo usuario.');
@@ -162,6 +165,8 @@ function atender(p) {
     if (p.accion === 'leer') return json(leer(ss, u));
     if (p.accion === 'guardar') { guardar(ss, p); return json({ ok: true }); }
     if (p.accion === 'anotar') return texto(anotar(ss, p.texto));
+    if (p.accion === 'respaldos') return json({ ok: true, lista: listaRespaldos(ss) });
+    if (p.accion === 'traerRespaldo') return json(traerRespaldo(ss, p.id));
     if (p.accion === 'bandejaOk') { borrarBandeja(ss, p.ids || []); return json({ ok: true }); }
     return json({ ok: false, error: 'Acción desconocida' });
   } finally {
@@ -213,3 +218,53 @@ function borrarBandeja(ss, ids) {
 
 function json(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
 function texto(s) { return ContentService.createTextOutput(s).setMimeType(ContentService.MimeType.TEXT); }
+
+/* ---------- copias de seguridad ---------- */
+
+/** Ejecútala una vez: programa la copia de cada domingo y hace la primera. */
+function instalarRespaldos() {
+  const ya = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'respaldoSemanal'; });
+  if (!ya) ScriptApp.newTrigger('respaldoSemanal').timeBased().onWeekDay(ScriptApp.WeekDay.SUNDAY).atHour(3).create();
+  respaldoSemanal();
+}
+
+/** Cada domingo: guarda una copia cifrada de cada usuario y deja solo las últimas COPIAS. */
+function respaldoSemanal() {
+  usuarios().forEach(function (u) {
+    try { respaldarUsuario(SpreadsheetApp.openById(u.hojaId)); } catch (e) { Logger.log('Copia de ' + u.usuario + ': ' + e); }
+  });
+}
+
+function hojaRespaldos(ss) {
+  let h = ss.getSheetByName('Respaldos');
+  if (!h) { h = ss.insertSheet('Respaldos'); h.appendRow(['fecha', 'partes', 'datos']); h.setFrozenRows(1); }
+  return h;
+}
+
+function respaldarUsuario(ss) {
+  const trozos = ss.getSheetByName('Datos').getDataRange().getValues().slice(1)
+    .filter(function (f) { return String(f[0]).indexOf('datos') === 0; }).map(function (f) { return String(f[1]); });
+  if (!trozos.length) return;
+  const h = hojaRespaldos(ss);
+  const filas = h.getDataRange().getValues().slice(1);
+  const ultima = filas.length ? filas[filas.length - 1] : null;
+  if (ultima && ultima.slice(2, 2 + Number(ultima[1])).map(String).join('') === trozos.join('')) return; // sin cambios desde la última copia
+  const fecha = Utilities.formatDate(new Date(), 'America/Bogota', 'yyyy-MM-dd HH:mm');
+  h.appendRow(["'" + fecha, trozos.length].concat(trozos));
+  const sobran = h.getLastRow() - 1 - COPIAS;
+  if (sobran > 0) h.deleteRows(2, sobran); // se van las más viejas
+}
+
+function listaRespaldos(ss) {
+  const h = ss.getSheetByName('Respaldos');
+  if (!h) return [];
+  return h.getDataRange().getValues().slice(1).filter(function (f) { return f[0]; })
+    .map(function (f) { return { id: String(f[0]), fecha: String(f[0]) }; }).reverse();
+}
+
+function traerRespaldo(ss, id) {
+  const h = ss.getSheetByName('Respaldos');
+  const f = h ? h.getDataRange().getValues().slice(1).filter(function (r) { return String(r[0]) === String(id); })[0] : null;
+  if (!f) return { ok: false, error: 'No encontré esa copia' };
+  return { ok: true, datos: JSON.parse(f.slice(2, 2 + Number(f[1])).map(String).join('')) };
+}

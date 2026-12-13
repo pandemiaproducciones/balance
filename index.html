@@ -400,6 +400,24 @@ const horaYa = () => new Date().toLocaleTimeString('es-CO',{hour:'2-digit',minut
 function huella(o){ const t=JSON.stringify(o||null); let h=5381; for(let i=0;i<t.length;i++) h=((h<<5)+h+t.charCodeAt(i))|0; return t.length+':'+h; }
 function leerSync(){ try{ const s=JSON.parse(localStorage.getItem('balance_sync')||'null'); return s&&NUBE&&s.t===NUBE.t?s:null; }catch(e){ return null; } }
 function ponerSync(h){ try{ localStorage.setItem('balance_sync',JSON.stringify({t:NUBE.t,h,ts:D._ts||0})); }catch(e){} }
+async function modalCopias(){
+  abrirModal(`<h3>Copias de seguridad</h3><p class="small">Cada domingo se guarda una copia cifrada de tus datos. Se conservan las últimas 8.</p><p class="small" id="cpLista">Buscando copias…</p><button class="btn full" id="cpCerrar">Cerrar</button>`);
+  $('cpCerrar').onclick=cerrarModal;
+  let r; try{ r=await api('respaldos'); }catch(e){ r={ok:false}; }
+  if(!$('cpLista')) return;
+  if(!r.ok){ $('cpLista').textContent=r.error==='Acción desconocida'?'El servidor todavía no tiene copias de seguridad.':'No pude conectarme. Revisa tu internet.'; return; }
+  if(!r.lista.length){ $('cpLista').textContent='Todavía no hay copias. La primera se hace el próximo domingo.'; return; }
+  const bonita=f=>{ const d=new Date(f.replace(' ','T')+':00'); return isNaN(d)?f:d.toLocaleDateString('es-CO',{weekday:'long',day:'numeric',month:'long'})+' · '+f.slice(11); };
+  $('cpLista').outerHTML=r.lista.map(c=>`<div class="fila" style="align-items:center;margin-top:6px"><span class="small" style="flex:1">${esc(bonita(c.fecha))}</span><button class="btn peq" data-copia="${esc(c.id)}" style="flex:0 0 auto">Volver a esta copia</button></div>`).join('');
+  document.querySelectorAll('[data-copia]').forEach(b=>b.onclick=async()=>{
+    if(!confirm(`¿Volver a la copia del ${bonita(b.dataset.copia)}? Lo que anotaste después de esa fecha se pierde.`)) return;
+    b.disabled=true; b.textContent='Trayendo…';
+    try{ const c=await api('traerRespaldo',{id:b.dataset.copia}); if(!c.ok) throw new Error(c.error);
+      const d=await descifrar(c.datos); D=d; D.movs=D.movs||[];D.ajustes=D.ajustes||[];D.pactos=D.pactos||[];D.metas=D.metas||[];D.pendientes=D.pendientes||[];D.config.comercios=D.config.comercios||{};D.config.ignorar=D.config.ignorar||[]; D._ts=Date.now(); guardarLocal(); nubeLista=true; await subir(true);
+      cerrarModal(); render(); toast('Listo: volviste a la copia del '+bonita(b.dataset.copia)); }
+    catch(e){ b.disabled=false; b.textContent='Volver a esta copia'; toast('No pude traer esa copia'); }
+  });
+}
 function programarSubida(){ if(!NUBE||!LLAVE) return; pendiente=true; clearTimeout(subidaT); subidaT=setTimeout(subir,1200); }
 async function subir(forzar){
   if(!NUBE||!LLAVE||subiendo) return;
@@ -569,12 +587,14 @@ function pintarConexion(){
   if(NUBE){
     box.innerHTML=`<p style="margin:0 0 6px">Conectado como <b>${esc(NUBE.n)}</b>. Tus datos se guardan cifrados.</p>
       <button class="btn full" id="cxProbar">Probar conexión</button>
+      <button class="btn full" id="cxCopias">Copias de seguridad</button>
       <button class="btn full" id="cxTraer">Traer mis datos de la nube</button>
       <button class="btn full" id="cxSiri" hidden>Configurar Siri</button>
       <button class="btn full" id="cxAuto" hidden>Automatizar compras (SMS del banco)</button>
       <button class="btn full" id="cxLog" hidden>Últimos mensajes recibidos</button>
       <button class="btn full" id="cxClave">Cambiar contraseña</button>
       <button class="btn full danger" id="cxSalir">Desconectar este dispositivo</button>`;
+    $('cxCopias').onclick=modalCopias;
     $('cxTraer').onclick=()=>{ if(!confirm('¿Reemplazar lo que hay en este dispositivo con lo que está guardado en la nube?')) return; try{ localStorage.removeItem('balance_sync'); }catch(e){} pendiente=false; nubeLista=false; bajar(); };
     $('cxProbar').onclick=async()=>{
       estadoNube('Probando…'); const res=[];
