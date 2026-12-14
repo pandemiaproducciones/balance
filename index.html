@@ -267,7 +267,8 @@ nav button.act{color:var(--accent);font-weight:600}
       <button class="btn full" id="btnCSV">Descargar movimientos (CSV)</button>
       <label for="fImport">Restaurar respaldo</label>
       <input type="file" id="fImport" accept="application/json">
-      <button class="btn danger full" id="btnBorrar">Borrar todos los datos</button>
+      <div id="deshacerCero"></div>
+      <button class="btn danger full" id="btnBorrar">Empezar de cero</button>
     </div>
     <div class="card">
       <h2>Conexión segura</h2>
@@ -1463,6 +1464,29 @@ function abrirModalImprevisto(mov, exceso){
 function pactar(texto){ D.pactos.push({fecha:hoyISO(),texto}); }
 
 /* ---------- avisos (claros, sin regaños) ---------- */
+function planRecorte(m,falta){
+  const noEs=D.config.ejes.filter(e=>!esencialDe(e)).map(e=>{ const rec=D.ajustes.filter(a=>a.recorte&&a.mes===m&&a.eje===e.id).reduce((s,a)=>s+a.delta,0); return {id:e.id,nombre:e.nombre,base:Math.max(0,Math.round(presupuesto(m,e.id)-rec))}; }).filter(x=>x.base>0);
+  const tot=noEs.reduce((a,x)=>a+x.base,0);
+  if(tot<=falta) return {cortes:noEs.map(x=>({id:x.id,nombre:x.nombre,v:x.base})),faltaEsencial:falta-tot};
+  let usado=0; const cortes=noEs.map((x,i)=>{ const v=i===noEs.length-1?falta-usado:Math.round(falta*x.base/tot/1000)*1000; usado+=v; return {id:x.id,nombre:x.nombre,v:Math.min(v,x.base)}; }).filter(c=>c.v>0);
+  return {cortes,faltaEsencial:0};
+}
+function modalPropuesta(props,m){
+  const otros=D.config.ejes.filter(e=>!props.find(p=>p.id===e.id)), ah=otros.find(e=>e.id===ejeAhorroId())||otros[0];
+  abrirModal(`<h3>Ajustar con lo que gastas</h3><p class="small">Te propongo estos porcentajes, según tus últimos 3 meses. Puedes cambiarlos.</p>
+    ${props.map(p=>`<div class="fila" style="align-items:center;margin-top:6px"><span style="flex:1">${esc(p.nombre)}<br><span class="small">pactado ${pct(p.antes)}</span></span><input data-pp="${p.id}" inputmode="decimal" value="${String(p.p).replace('.',',')}" style="flex:0 0 70px"><span class="small" style="flex:0 0 18px">%</span></div>`).join('')}
+    <label for="ppDest" style="margin-top:10px">La diferencia sale de / va a</label><select id="ppDest">${otros.map(e=>`<option value="${e.id}" ${e===ah?'selected':''}>${esc(e.nombre)} (${pct(e.ideal)})</option>`).join('')}</select>
+    <p class="small" id="ppRes"></p><p class="small" id="ppErr" style="color:var(--bad)"></p>
+    <button class="btn pri full" id="ppOk">Ajustar</button><button class="btn full" id="ppNo">Cancelar</button>`);
+  const nuevos=()=>props.map(p=>({...p,n:Number(String((document.querySelector(`[data-pp="${p.id}"]`)||{}).value||'').replace(',','.'))||0}));
+  const res=()=>{ const d=r1(nuevos().reduce((a,p)=>a+p.n-p.antes,0)), e=ejeById($('ppDest').value); $('ppRes').textContent=d===0?'No cambia el total.':`${e.nombre} ${d>0?'cede':'recibe'} ${pct(Math.abs(d))}: queda en ${pct(r1(e.ideal-d))}.`; return d; };
+  document.querySelectorAll('[data-pp]').forEach(i=>i.oninput=res); $('ppDest').onchange=res; res();
+  $('ppNo').onclick=cerrarModal;
+  $('ppOk').onclick=()=>{ const d=res(), e=ejeById($('ppDest').value); if(e.ideal-d<0){ $('ppErr').textContent=`${e.nombre} no tiene suficiente: escoge otro eje o baja los porcentajes.`; return; }
+    const ns=nuevos(); ns.forEach(p=>{ const x=ejeById(p.id); if(x) x.ideal=r1(p.n); }); e.ideal=r1(e.ideal-d);
+    D.config.propAjuste=m; pactar(`Ajusté mis ejes con lo que gasto de verdad: ${ns.map(p=>`${p.nombre} de ${pct(p.antes)} a ${pct(p.n)}`).join(', ')}; ${e.nombre} quedó en ${pct(e.ideal)}.`);
+    guardar(); confBorrador=null; cerrarModal(); render(); toast('Ejes ajustados'); };
+}
 function avisos(m){
   const out=[];
   const au=ahorroUsado(m);
@@ -1477,9 +1501,7 @@ function avisos(m){
       const real=ingresosMes(pv), listo=()=>{ D.config.revVar[pv]=true; guardar(); render(); };
       if(real<tent) out.push({c:'warn',t:`En ${nombreMes(pv)} entraron <b>${fmt(real)}</b> de ${fmt(tent)} tentativos. Te faltaron ${fmt(tent-real)}. Si se repite, vale la pena bajar gastos o ajustar el tentativo.`,ac:[['Entendido',listo]]});
       else if(real>tent){ const sob=real-tent, [a,b]=pv.split('-').map(Number), ult=new Date(a,b,0).getDate();
-        out.push({c:'ok',t:`En ${nombreMes(pv)} entraron <b>${fmt(real)}</b>: ${fmt(sob)} más de lo tentativo. ¿A dónde mandamos ese sobrante? Lo recomendado es Ahorro, para cubrir los meses flojos.`,ac:[
-          ['Pasarlo a Ahorro',()=>{ const ah=D.config.ejes.find(e=>e.id==='ahorro')||D.config.ejes.find(e=>/ahorro/i.test(e.nombre)); if(ah) D.movs.push({id:uid(),fecha:`${pv}-${String(ult).padStart(2,'0')}`,tipo:'gasto',monto:sob,eje:ah.id,nota:'Sobrante de '+nombreMes(pv),imprevisto:false}); toast('Sobrante pasado a Ahorro'); listo(); }],
-          ['Dejarlo así',listo]]}); }
+        out.push({c:'ok',t:`En ${nombreMes(pv)} entraron <b>${fmt(real)}</b>: ${fmt(sob)} más de lo tentativo. Lo que te sobró del mes pasó a tu ahorro, para cubrir los meses flojos.`,ac:[['Entendido',listo]]}); }
       else D.config.revVar[pv]=true;
     }
     const ms=[1,2,3].map(k=>sumarMes(m,-k));
@@ -1488,6 +1510,28 @@ function avisos(m){
       if(Math.abs(prom-tent)>tent*0.1) out.push({c:'ok',t:`En los últimos 3 meses te entraron en promedio <b>${fmt(prom)}</b>, y tu tentativo es ${fmt(tent)}. ¿Lo ajusto a tu promedio real?`,ac:[
         [`Ajustar a ${fmt(prom)}`,()=>{ modalCambioIngreso(tent,prom,()=>{ D.config.revVar['prom'+m]=true; guardar(); confBorrador=null; render(); }); }],
         ['Dejarlo así',()=>{ D.config.revVar['prom'+m]=true; guardar(); render(); }]]});
+    }
+  }
+  if(m===mesDe(hoyISO())&&D.config.ingresoMensual){
+    const prevs=[1,2,3].map(k=>sumarMes(m,-k)), ult=D.config.propAjuste, num=x=>{ const [a,b]=x.split('-').map(Number); return a*12+b; };
+    if((!ult||num(m)-num(ult)>=3)&&prevs.every(x=>D.movs.some(y=>mesDe(y.fecha)===x)&&!mesIncompleto(x))){
+      const props=[];
+      for(const e of D.config.ejes.filter(e=>!esGuardar(e)&&e.id!=='deudas')){
+        const prom=prevs.reduce((a,x)=>a+gastoEje(x,e.id)-cubiertoExtra(x,e.id),0)/3, I=baseMes(m), p=I?Math.round(prom/I*100*2)/2:0;
+        if(prom>0&&Math.abs(p-(Number(e.ideal)||0))>=2) props.push({id:e.id,nombre:e.nombre,prom:Math.round(prom/1000)*1000,p,antes:Number(e.ideal)||0});
+      }
+      if(props.length) out.push({c:'ok',t:`Revisé tus últimos 3 meses y hay ejes que no se parecen a lo que pactaste:<br>${props.map(x=>`<b>${esc(x.nombre)}</b>: gastas en promedio ${fmt(x.prom)} (${pct(x.p)}) y pactaste ${pct(x.antes)}`).join('<br>')}`,ac:[
+        ['Ajustar',()=>modalPropuesta(props,m)],['Dejar así',()=>{ D.config.propAjuste=m; guardar(); render(); }]]});
+    }
+  }
+  if(tipoIng()==='variable'&&D.config.ingresoMensual&&m===mesDe(hoyISO())){
+    const hoy=hoyISO(), [ya,mo]=m.split('-').map(Number), ud=new Date(ya,mo,0).getDate(), dia=Number(hoy.slice(8,10));
+    const tent=D.config.ingresoMensual, falta=Math.round(tent-ingresosMes(m)), rec=(D.config.recorte||{})[m];
+    if(dia>=ud-7&&falta>1000&&!(D.config.recorteNo||{})[m]&&!(rec&&Math.abs(rec.falta-falta)<=falta*0.1)){
+      const pl=planRecorte(m,falta), es=D.config.ejes.filter(esencialDe).map(e=>esc(e.nombre));
+      out.push({c:'warn',t:`Este mes han entrado <b>${fmt(ingresosMes(m))}</b> de ${fmt(tent)} estimados. Si no entra más, faltan <b>${fmt(falta)}</b>.${pl.cortes.length?` Para que te alcance: ${pl.cortes.map(c=>`${esc(c.nombre)} −${fmt(c.v)}`).join(', ')}.`:''}${es.length?` Lo esencial (${es.join(', ')}) queda igual.`:''}${pl.faltaEsencial>0?` <b>Aun así no alcanza para lo esencial: te faltan ${fmt(pl.faltaEsencial)}.</b>`:''}`,ac:[
+        ...(pl.cortes.length?[['Aplicar recorte',()=>{ D.ajustes=D.ajustes.filter(a=>!(a.recorte&&a.mes===m)); pl.cortes.forEach(c=>D.ajustes.push({mes:m,eje:c.id,delta:-c.v,recorte:true})); D.config.recorte=D.config.recorte||{}; D.config.recorte[m]={falta}; pactar(`En ${nombreMes(m)} entró menos de lo estimado: recorté ${pl.cortes.map(c=>`${c.nombre} ${fmt(c.v)}`).join(', ')}.`); guardar(); render(); toast('Recorte aplicado'); }]]:[]),
+        ['Todavía no',()=>{ D.config.recorteNo=D.config.recorteNo||{}; D.config.recorteNo[m]=true; guardar(); render(); }]]});
     }
   }
   if(m===mesDe(hoyISO())) for(const g of (D.programados||[]).filter(x=>x.avisoLiberado&&!x.avisoLiberado.visto)){
@@ -2117,6 +2161,7 @@ function render(){
   renderPendientes();
   renderMetas();
   renderConf();
+  pintarDeshacerCero();
   pintarFranja();
   setTimeout(revisarBienvenida,50);
 }
@@ -2236,18 +2281,28 @@ function abrirEntrada(){
 }
 function abrirBienvenida(){
   const base=porDefecto().config;
-  const st={paso:1, tipo:'fijo', ing:0, dia:'', sel:Object.fromEntries(base.ejes.map(e=>[e.id,true])), propios:[], proyecto:'', proGuardar:null, colchon:0, ideales:null};
+  const st={paso:1, tipo:'fijo', ing:0, dia:'', sel:Object.fromEntries(base.ejes.map(e=>[e.id,true])), propios:[], proyecto:'', proGuardar:null, colchon:0, ideales:null, fijos:[], excede:false};
   let radarB=null;
   const ejesElegidos=()=>{
     const l=base.ejes.filter(e=>st.sel[e.id]).map(e=>({...e}));
     const pr=l.find(e=>e.id==='proyectos'); if(pr){ if(st.proyecto) pr.nombre=st.proyecto; }
     return l.concat(st.propios.map(p=>({...p})));
   };
+  const repartir=(l,meta)=>{ const pesos=l.map(e=>Number(e.ideal)||5), tot=pesos.reduce((a,b)=>a+b,0)||1; let usado=0; l.forEach((e,i)=>{ const v=i===l.length-1?Math.round((meta-usado)*10)/10:Math.round(pesos[i]/tot*meta); usado+=v; st.ideales[e.id]=v; }); };
   const proponer=()=>{
-    const l=ejesElegidos(); const pesos=l.map(e=>Number(e.ideal)||5); const tot=pesos.reduce((a,b)=>a+b,0)||1; const meta=100-st.colchon;
-    let usado=0; st.ideales={}; l.forEach((e,i)=>{ const v=i===l.length-1?meta-usado:Math.round(pesos[i]/tot*meta); usado+=v; st.ideales[e.id]=v; });
+    const l=ejesElegidos(), meta=100-st.colchon, fij={}; st.ideales={}; st.excede=false;
+    st.fijos.forEach(f=>{ if(l.find(e=>e.id===f.eje)) fij[f.eje]=(fij[f.eje]||0)+f.monto; });
+    if(!Object.keys(fij).length||!st.ing){ repartir(l,meta); return; }
+    let usado=0; l.filter(e=>fij[e.id]).forEach(e=>{ const v=Math.ceil(fij[e.id]/st.ing*100*1.05*2)/2; st.ideales[e.id]=v; usado+=v; });
+    const resto=Math.round((meta-usado)*10)/10, otros=l.filter(e=>!fij[e.id]);
+    if(resto<0){ st.excede=true; otros.forEach(e=>st.ideales[e.id]=0); return; }
+    if(otros.length) repartir(otros,resto);
+    else { const ah=l.find(e=>e.id==='ahorro')||l[l.length-1]; st.ideales[ah.id]=Math.round(((st.ideales[ah.id]||0)+resto)*10)/10; }
   };
-  const puntos=()=>`<div class="small" style="text-align:center;margin-bottom:8px">Paso ${st.paso} de 4</div>`;
+  const detectar=t=>{ const x=' '+norm(t).replace(/[^a-z0-9ñ ]/g,' ')+' '; let mejor=null, largo=0;
+    for(const e of ejesElegidos()) for(const w of (e.palabras||'').split(',').map(y=>norm(y)).filter(Boolean)) if(x.includes(' '+w+' ')&&w.length>largo){ mejor=e.id; largo=w.length; }
+    return mejor; };
+  const puntos=()=>`<div class="small" style="text-align:center;margin-bottom:8px">Paso ${st.paso} de 5</div>`;
   const pintar=()=>{
     if(radarB){ radarB.destroy(); radarB=null; }
     let h=puntos();
@@ -2273,12 +2328,21 @@ function abrirBienvenida(){
         <div class="chips" style="flex-wrap:wrap">${[['no','Para gastar cada mes'],['si','Para ir juntando dinero']].map(([k,n])=>`<button data-bvpg="${k}" class="${st.proGuardar===(k==='si')?'on':''}">${n}</button>`).join('')}</div>
         <p class="small" id="bvErr" style="color:var(--bad)"></p>
         <button class="btn pri full" id="bvSig">Siguiente</button><button class="btn full" id="bvNoPro">No tengo proyecto</button><button class="btn full" id="bvAtras">Atrás</button>`;
+    } else if(st.paso===4){
+      const l=ejesElegidos(), tot=st.fijos.reduce((a,f)=>a+f.monto,0);
+      h+=`<h3>Lo que pagas cada mes</h3><p class="small">Escribe tus pagos fijos, uno por uno: arriendo, servicios, mercado, cuotas, gasolina… Con eso armo tus porcentajes.</p>
+        <div class="fila"><input id="bvFijo" placeholder="Ej. arriendo 900 mil" aria-label="Pago fijo"><button class="btn" id="bvFijoAdd" style="flex:0 0 auto">Agregar</button></div>
+        ${st.fijos.map((f,i)=>`<div class="fila" style="align-items:center;margin-top:6px"><span style="flex:1" class="small">${esc(f.nombre)} · ${fmt(f.monto)}</span><select data-bvfe="${i}" style="flex:0 0 120px" aria-label="Eje de ${esc(f.nombre)}">${l.map(e=>`<option value="${e.id}" ${e.id===f.eje?'selected':''}>${esc(e.nombre)}</option>`).join('')}</select><button class="btn peq" data-bvfq="${i}" style="flex:0 0 auto" aria-label="Quitar ${esc(f.nombre)}">✕</button></div>`).join('')}
+        ${st.fijos.length?`<p class="small" style="margin-top:8px">Suman <b>${fmt(tot)}</b>${st.ing?`, el ${pct(tot/st.ing*100)} de tu ingreso`:''}.${st.ing&&tot>st.ing?' <span style="color:var(--bad)">Es más de lo que te entra: revisa los valores.</span>':''}</p>`:''}
+        <p class="small" id="bvErr" style="color:var(--bad)"></p>
+        <button class="btn pri full" id="bvSig">${st.fijos.length?'Siguiente':'No sé, propónmelo tú'}</button><button class="btn full" id="bvAtras">Atrás</button>`;
     } else {
       if(!st.ideales) proponer();
       const l=ejesElegidos(), suma=l.reduce((a,e)=>a+(st.ideales[e.id]||0),0)+st.colchon;
-      h+=`<h3>Tus porcentajes</h3><p class="small">Te propongo este reparto de tu ingreso. Ajústalo a tu realidad: entre todo debe sumar 100%.</p>
+      h+=`<h3>Tus porcentajes</h3><p class="small">${st.fijos.length?'Armé este reparto con tus pagos fijos, con un pequeño margen. Lo demás lo repartí entre los otros ejes.':'Te propongo este reparto de tu ingreso.'} Ajústalo a tu realidad: entre todo debe sumar 100%.</p>
+        ${st.excede?'<p class="small" style="color:var(--bad)">Tus pagos fijos suman más de lo que te entra. Revisa los valores o ajusta los porcentajes.</p>':''}
         <div style="position:relative;height:210px"><canvas id="bvRadar"></canvas></div>
-        ${l.map(e=>`<div class="fila" style="align-items:center;margin-top:6px"><span style="flex:1"><span class="dot" style="background:${e.color}"></span> ${esc(e.nombre)}</span><input data-bvpct="${e.id}" inputmode="decimal" value="${st.ideales[e.id]||0}" style="flex:0 0 70px"><span class="small" style="flex:0 0 18px">%</span></div>`).join('')}
+        ${l.map(e=>`<div class="fila" style="align-items:center;margin-top:6px"><span style="flex:1"><span class="dot" style="background:${e.color}"></span> ${esc(e.nombre)}<br><span class="small" data-bvpes="${e.id}">${fmt(Math.round(st.ing*(st.ideales[e.id]||0)/100))}</span></span><input data-bvpct="${e.id}" inputmode="decimal" value="${st.ideales[e.id]||0}" style="flex:0 0 70px"><span class="small" style="flex:0 0 18px">%</span></div>`).join('')}
         <div class="fila" style="align-items:center;margin-top:6px;display:none"><span style="flex:1">Colchón de imprevistos</span><input id="bvCol" inputmode="decimal" value="${st.colchon}" style="flex:0 0 70px"><span class="small" style="flex:0 0 18px">%</span></div>
         <p id="bvSuma" style="margin:10px 0 4px">Suma: <b style="color:${suma===100?'var(--ok)':'var(--bad)'}">${pct(suma)}</b>${suma===100?'':suma>100?' · te pasas':' · te sobra'}</p>
         ${suma!==100?'<button class="btn full" id="bvCuadrar">Ajustar para que sume 100%</button>':''}
@@ -2297,6 +2361,16 @@ function abrirBienvenida(){
       const add=()=>{ const n=$('bvNuevo').value.trim(); if(!n) return; const cols=['#c25b8a','#3f8f9c','#8a6d3b','#6d7f2a','#5a6bb0']; st.propios.push({id:'eje'+uid(),nombre:n,color:cols[st.propios.length%cols.length],ideal:5,palabras:norm(n),guardar:$('bvNuevoTipo').value==='si'}); st.ideales=null; pintar(); };
       $('bvAdd').onclick=add; $('bvNuevo').onkeydown=e=>{ if(e.key==='Enter') add(); };
       $('bvSig').onclick=()=>{ if(ejesElegidos().length<3){ $('bvErr').textContent='Escoge al menos 3 ejes para que se arme la figura.'; return; } st.paso=st.sel.proyectos?3:4; pintar(); };
+    } else if(st.paso===4){
+      const add=()=>{ const t=$('bvFijo').value.trim(); if(!t) return; const {monto,resto}=extraerMonto(t);
+        if(!monto){ $('bvErr').textContent='Escribe también el valor, por ejemplo: arriendo 900 mil.'; return; }
+        const nom=resto.replace(/\b(pesos|de|al|mes|mensual|cada|el|la|los|las|en|por)\b/g,' ').replace(/\s+/g,' ').trim()||'Pago fijo', l=ejesElegidos();
+        const eje=detectar(t)||(l.find(e=>e.id==='hogar')||l[0]).id;
+        st.fijos.push({nombre:nom.charAt(0).toUpperCase()+nom.slice(1),monto,eje}); st.ideales=null; pintar(); setTimeout(()=>$('bvFijo')&&$('bvFijo').focus(),50); };
+      $('bvFijoAdd').onclick=add; $('bvFijo').onkeydown=e=>{ if(e.key==='Enter') add(); };
+      document.querySelectorAll('[data-bvfe]').forEach(sl=>sl.onchange=()=>{ st.fijos[Number(sl.dataset.bvfe)].eje=sl.value; st.ideales=null; });
+      document.querySelectorAll('[data-bvfq]').forEach(b=>b.onclick=()=>{ st.fijos.splice(Number(b.dataset.bvfq),1); st.ideales=null; pintar(); });
+      $('bvSig').onclick=()=>{ st.paso=5; pintar(); };
     } else if(st.paso===3){
       document.querySelectorAll('[data-bvpg]').forEach(b=>b.onclick=()=>{ st.proyecto=$('bvPro').value.trim(); st.proGuardar=b.dataset.bvpg==='si'; pintar(); });
       $('bvSig').onclick=()=>{ st.proyecto=$('bvPro').value.trim(); if(st.proGuardar===null){ $('bvErr').textContent='Escoge si es para gastar o para ir juntando dinero.'; return; } st.paso=4; pintar(); };
@@ -2309,7 +2383,7 @@ function abrirBienvenida(){
         if(radarB){ radarB.data=d; radarB.options=o; radarB.update(); } else radarB=new Chart($('bvRadar'),{type:'radar',data:d,options:o}); };
       dibujar();
       const suma=()=>{ const t=l.reduce((a,e)=>a+(st.ideales[e.id]||0),0)+st.colchon; $('bvSuma').innerHTML=`Suma: <b style="color:${t===100?'var(--ok)':'var(--bad)'}">${pct(t)}</b>${t===100?'':t>100?' · te pasas':' · te sobra'}`; return t; };
-      document.querySelectorAll('[data-bvpct]').forEach(inp=>inp.oninput=()=>{ st.ideales[inp.dataset.bvpct]=Number(inp.value.replace(',','.'))||0; suma(); dibujar(); });
+      document.querySelectorAll('[data-bvpct]').forEach(inp=>inp.oninput=()=>{ st.ideales[inp.dataset.bvpct]=Number(inp.value.replace(',','.'))||0; const ps=document.querySelector(`[data-bvpes="${inp.dataset.bvpct}"]`); if(ps) ps.textContent=fmt(Math.round(st.ing*st.ideales[inp.dataset.bvpct]/100)); suma(); dibujar(); });
       $('bvCol').oninput=()=>{ st.colchon=Number($('bvCol').value.replace(',','.'))||0; suma(); };
       if($('bvCuadrar')) $('bvCuadrar').onclick=()=>{ proponerDesde(); pintar(); };
       const proponerDesde=()=>{ const meta=100-st.colchon, tot=l.reduce((a,e)=>a+(st.ideales[e.id]||0),0)||1; let usado=0; l.forEach((e,i)=>{ const v=i===l.length-1?Math.round((meta-usado)*10)/10:Math.round((st.ideales[e.id]||0)/tot*meta); usado+=v; st.ideales[e.id]=v; }); };
@@ -2317,6 +2391,8 @@ function abrirBienvenida(){
         if(Math.abs(suma()-100)>0.5){ proponerDesde(); pintar(); toast('Ajusté los porcentajes para que sumen 100%'); return; }
         const fin=ejesElegidos().map(e=>({...e,ideal:st.ideales[e.id]||0,palabras:e.id==='proyectos'?'':e.palabras}));
         fin.forEach(e=>{ if(e.id==='proyectos') e.guardar=!!st.proGuardar; else if(e.id!=='ahorro'&&e.id!=='programados'&&e.guardar===undefined) e.guardar=false; if(e.guardar) prepararGuardar(e); });
+        if(st.tipo==='variable'&&st.fijos.length) fin.forEach(e=>{ e.esencial=st.fijos.some(f=>f.eje===e.id); });
+        if(st.fijos.length) D.config.pagosFijos=st.fijos.map(f=>({...f}));
         D.config.ejes=fin;
         D.config.ejesApagados=base.ejes.filter(e=>!fin.find(x=>x.id===e.id)).map(e=>({...e,ideal:0,palabras:e.id==='proyectos'?'':e.palabras}));
         D.config.ingresoMensual=st.ing; D.config.tipoIngreso=st.tipo; D.config.colchonPct=st.colchon; D.config.sinColchon=true; if(st.dia) D.config.diaPago=Number(st.dia); D.config.bienvenida=true;
@@ -2330,13 +2406,19 @@ function abrirBienvenida(){
 function pintarEjesConf(){
   $('ejesConf').innerHTML=confBorrador.ejes.map((e,i)=>`<div class="ejeconf">
     <div class="fila"><input data-k="nombre" data-i="${i}" value="${esc(e.nombre)}" aria-label="Nombre del eje"><input type="color" data-k="color" data-i="${i}" value="${e.color}" style="flex:0 0 52px;padding:2px;height:44px" aria-label="Color"><button class="btn peq" data-quitar="${i}" style="flex:0 0 auto;font-size:18px;padding:6px 10px" aria-label="Quitar eje ${esc(e.nombre)}">🗑</button></div>
-    <div class="fila" style="margin-top:6px"><label style="margin:0;flex:0 0 auto">% ideal</label><input data-k="ideal" data-i="${i}" inputmode="decimal" value="${String(e.ideal).replace('.',',')}" style="flex:0 0 90px"></div>
+    <div class="fila" style="margin-top:6px;align-items:center"><label style="margin:0;flex:0 0 auto">%</label><input data-k="ideal" data-i="${i}" inputmode="decimal" value="${String(e.ideal).replace('.',',')}" style="flex:0 0 70px" aria-label="Porcentaje de ${esc(e.nombre)}"><label style="margin:0 0 0 6px;flex:0 0 auto">$ al mes</label><input data-k="pesos" data-i="${i}" inputmode="numeric" value="${baseConf()?Math.round(baseConf()*(Number(e.ideal)||0)/100).toLocaleString('es-CO'):''}" ${baseConf()?'':'disabled placeholder="Primero tu ingreso"'} aria-label="Pesos al mes de ${esc(e.nombre)}"></div>
+    ${tipoIng()==='variable'&&e.id!=='programados'?`<label class="check" style="margin-top:6px"><input type="checkbox" data-k="esencial" data-i="${i}" ${esencialDe(e)?'checked':''}> Esencial: no se recorta si un mes entra menos</label>`:''}
     ${e.id==='programados'||e.id===ejeAhorroId()?`<p class="small" style="margin:6px 0 0">Para ir juntando dinero</p>`:`<select data-k="guardar" data-i="${i}" style="margin-top:6px" aria-label="¿Para gastar cada mes o para ir juntando dinero?">${e.guardar===undefined&&!D.config.ejes.find(x=>x.id===e.id)?'<option value="" selected>¿Para gastar cada mes o para ir juntando dinero?</option>':''}<option value="no" ${e.guardar===true?'':'selected'}>Para gastar cada mes</option><option value="si" ${e.guardar===true?'selected':''}>Para ir juntando dinero</option></select>`}
     <details style="margin-top:6px"><summary class="small">Palabras que lo identifican (opcional)</summary><textarea data-k="palabras" data-i="${i}" style="margin-top:6px">${esc(e.palabras)}</textarea></details></div>`).join('');
   $('ejesConf').querySelectorAll('[data-k]').forEach(inp=>inp.oninput=()=>{
     const e=confBorrador.ejes[inp.dataset.i], k=inp.dataset.k;
     if(k==='guardar'){ if(inp.value) e.guardar=inp.value==='si'; marcarEjes(); return; }
-    e[k]=k==='ideal'?Number(inp.value.replace(',','.'))||0:inp.value; sumaIdeal(); marcarEjes();
+    if(k==='esencial'){ e.esencial=inp.checked; marcarEjes(); return; }
+    const I=baseConf(), par=k=>$('ejesConf').querySelector(`[data-k="${k}"][data-i="${inp.dataset.i}"]`);
+    if(k==='pesos'){ const n=numDe(inp.value); inp.value=n?n.toLocaleString('es-CO'):''; e.ideal=I?r1(n/I*100):0; par('ideal').value=String(e.ideal).replace('.',','); sumaIdeal(); marcarEjes(); return; }
+    e[k]=k==='ideal'?Number(inp.value.replace(',','.'))||0:inp.value;
+    if(k==='ideal'&&I) par('pesos').value=Math.round(I*e.ideal/100).toLocaleString('es-CO');
+    sumaIdeal(); marcarEjes();
   });
   $('ejesConf').querySelectorAll('[data-quitar]').forEach(b=>b.onclick=()=>{
     if(confBorrador.ejes.length<=3){ toast('Necesitas al menos 3 ejes para la figura'); return; }
@@ -2353,9 +2435,12 @@ function pintarEjesConf(){
   });
   sumaIdeal();
 }
+function baseConf(){ return D.config.ingresoMensual||0; }
+function esencialDe(e){ return e.esencial!==undefined?!!e.esencial:['hogar','deudas','programados'].includes(e.id); }
+function sumaEjesConf(){ return confBorrador.ejes.reduce((a,e)=>a+(Number(e.ideal)||0),0)+(Number(String($('cCol').value).replace(',','.'))||0); }
 function sumaIdeal(){
-  const s=confBorrador.ejes.reduce((a,e)=>a+(Number(e.ideal)||0),0)+(Number(String($('cCol').value).replace(',','.'))||0);
-  $('sumaIdeal').innerHTML=`${D.config.colchonPct?'Ejes + colchón':'Tus ejes'} suman <b>${pct(s)}</b> de tus ingresos.${s>100?' <span style="color:var(--bad)">Te pasas del 100%: el plan no cuadra.</span>':s<100?` Te queda ${pct(100-s)} libre.`:''}`;
+  const s=sumaEjesConf(), I=baseConf(), ps=v=>I?` (${fmt(Math.round(I*v/100))})`:'', ah=confBorrador.ejes.find(e=>e.id===ejeAhorroId());
+  $('sumaIdeal').innerHTML=`${D.config.colchonPct?'Ejes + colchón':'Tus ejes'} suman <b>${pct(s)}</b>${ps(s)} de tus ingresos.${s>100.05?' <span style="color:var(--bad)">Te pasas del 100%: baja algún eje antes de guardar.</span>':s<99.95?` Te quedan ${pct(100-s)}${ps(100-s)} sin asignar${ah?`: al guardar pasan a ${esc(ah.nombre)}`:''}.`:''}`;
 }
 $('cCol').oninput=()=>{ sumaIdeal(); marcarIng(); };
 $('cIng').addEventListener('input',marcarIng);
@@ -2385,7 +2470,10 @@ function guardarEjes(){
   sucioEjes=false; guardar();
 }
 $('btnGuardarIng').onclick=()=>{ if(!sucioIng){ toast('No hay cambios por guardar'); return; } guardarIngresos(()=>{ document.activeElement&&document.activeElement.blur(); toast('Ingresos guardados'); confBorrador=null; sucioEjes=false; render(); }); };
-$('btnGuardarConf').onclick=()=>{ if(!sucioEjes){ toast('No hay cambios por guardar'); return; } const sin=confBorrador.ejes.find(e=>e.guardar===undefined&&!D.config.ejes.find(x=>x.id===e.id)); if(sin){ toast(`Escoge si ${sin.nombre} es para gastar o para ir juntando dinero`); return; } guardarEjes(); document.activeElement&&document.activeElement.blur(); toast('Ejes guardados'); if(!sucioIng) confBorrador=null; render(); };
+$('btnGuardarConf').onclick=()=>{ if(!sucioEjes){ toast('No hay cambios por guardar'); return; }
+  { const sm=sumaEjesConf(); if(sm>100.05){ toast(`Tus ejes suman ${pct(sm)}: baja alguno para llegar a 100%`); return; }
+    const ah=confBorrador.ejes.find(e=>e.id===ejeAhorroId()); if(sm<99.95&&ah) ah.ideal=r1((Number(ah.ideal)||0)+100-sm); }
+  const sin=confBorrador.ejes.find(e=>e.guardar===undefined&&!D.config.ejes.find(x=>x.id===e.id)); if(sin){ toast(`Escoge si ${sin.nombre} es para gastar o para ir juntando dinero`); return; } guardarEjes(); document.activeElement&&document.activeElement.blur(); toast('Ejes guardados'); if(!sucioIng) confBorrador=null; render(); };
 
 /* ---------- respaldo y resumen ---------- */
 function descargar(nombre, contenido, tipo){
@@ -2402,7 +2490,25 @@ $('fImport').onchange=ev=>{
   const r=new FileReader(); r.onload=()=>{ try{ const d=JSON.parse(r.result); if(!d.config||!d.movs) throw 0; D=d; guardar(); toast('Respaldo restaurado'); render(); }catch(e){ toast('Ese archivo no es un respaldo de Balance'); } };
   r.readAsText(f);
 };
-$('btnBorrar').onclick=()=>{ if(confirm('Esto borra todos tus datos de Balance en este navegador. ¿Seguro?')){ D=porDefecto(); guardar(); render(); } };
+$('btnBorrar').onclick=()=>{
+  abrirModal(`<h3>Empezar de cero</h3><p class="small">Se borran tus gastos, ingresos, ejes, metas, gastos programados y préstamos${NUBE?', <b>en este celular y en la nube</b>':' de este celular'}. Después se abre el asistente de bienvenida para armar tu plan otra vez.</p>
+    <p class="small">Antes guardo una copia en este celular: durante 30 días puedes deshacerlo desde Ajustes.${NUBE?' Además tienes las copias de seguridad de cada domingo.':''}</p>
+    <button class="btn full" id="ceDesc">Descargar también una copia (.json)</button>
+    <button class="btn danger full" id="ceSi">Sí, empezar de cero</button><button class="btn full" id="ceNo">Cancelar</button>`);
+  $('ceNo').onclick=cerrarModal;
+  $('ceDesc').onclick=()=>descargar('balance-respaldo-'+hoyISO()+'.json', JSON.stringify(D,null,2),'application/json');
+  $('ceSi').onclick=()=>{
+    try{ localStorage.setItem('balance_antes_cero',JSON.stringify({fecha:hoyISO(),D})); }catch(e){}
+    const local=D.config.soloLocal; D=porDefecto(); if(local) D.config.soloLocal=true;
+    guardar(); cerrarModal(); confBorrador=null; mesVista=mesDe(hoyISO()); bienvenidaVista=true; render(); abrirBienvenida(); };
+};
+function pintarDeshacerCero(){
+  const box=$('deshacerCero'); if(!box) return; let c=null; try{ c=JSON.parse(localStorage.getItem('balance_antes_cero')||'null'); }catch(e){}
+  if(!c||!c.D||(new Date(hoyISO())-new Date(c.fecha))/86400000>30){ box.innerHTML=''; return; }
+  box.innerHTML=`<button class="btn full" id="ceDeshacer">Deshacer: volver a mis datos del ${new Date(c.fecha+'T12:00:00').toLocaleDateString('es-CO',{day:'numeric',month:'long'})}</button>`;
+  $('ceDeshacer').onclick=()=>{ if(!confirm('¿Volver a los datos que tenías antes de empezar de cero? Lo que anotaste después se pierde.')) return;
+    D=c.D; D._ts=Date.now(); try{ localStorage.removeItem('balance_antes_cero'); }catch(e){} guardar(); confBorrador=null; render(); toast('Listo: volviste a tus datos de antes'); };
+}
 $('btnResumen').onclick=()=>{
   const m=mesVista, ing=ingresosMes(m);
   let t=`Resumen Balance – ${nombreMes(m)}\nIngresos: ${fmt(ing)} · Gastado: ${fmt(gastoTotal(m))} · Ahorro acumulado: ${fmt(ahorroAcumulado())}\n\nEjes (gastado / pactado / % real vs % ideal):\n`;
